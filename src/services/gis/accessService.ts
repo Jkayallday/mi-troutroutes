@@ -1,0 +1,636 @@
+import { GIS_GUARDRAILS, MICHIGAN_ENDPOINTS } from '../../config/michiganData';
+import type {
+  BoatingAccessProperties,
+  BoundingBox,
+  GeoJsonFeature,
+  GeoJsonFeatureCollection,
+  PublicLandCategory,
+  PublicLandProperties,
+  StreamCrossingProperties,
+} from '../../types/trout';
+import { fetchArcGisBboxGeoJson, isAbortError } from './arcgisClient';
+import { loadFallbackBundle } from './fallbackLoader';
+import {
+  bboxIntersects,
+  featureCenterAndBbox,
+  pointInBbox,
+} from './spatialUtils';
+
+export interface AccessViewportOptions {
+  signal?: AbortSignal;
+  forceOffline?: boolean;
+}
+
+export interface PublicLandsViewportResult {
+  publicLands: GeoJsonFeatureCollection<PublicLandProperties>;
+  skippedBelowMinZoom: boolean;
+  isFallback: boolean;
+  fallbackReason?: string;
+}
+
+export interface AccessPointsViewportResult {
+  boatingAccess: GeoJsonFeatureCollection<BoatingAccessProperties>;
+  crossings: GeoJsonFeatureCollection<StreamCrossingProperties>;
+  crossingsSkippedBelowMinZoom: boolean;
+  isFallback: boolean;
+  fallbackReason?: string;
+}
+
+interface EglePublicLandRawProps {
+  OBJECTID?: number;
+  SiteId?: string | null;
+  SiteName?: string | null;
+  Ownership?: string | null;
+  Manager?: string | null;
+  ManagementDescription?: string | null;
+  PublicAccess?: string | null;
+  Acres?: number | null;
+}
+
+interface UsfsForestRawProps {
+  objectid?: number;
+  forestname?: string | null;
+  region?: string | null;
+  forestnumber?: string | null;
+  gis_acres?: number | null;
+}
+
+interface BoatingAccessRawProps {
+  OBJECTID?: number;
+  name?: string | null;
+  labelname?: string | null;
+  waterbody?: string | null;
+  bas_type?: string | null;
+  descrip?: string | null;
+  rampcode?: number | null;
+  rampcode_new?: number | null;
+  recpassport?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+}
+
+interface StreamCrossingRawProps {
+  OBJECTID?: number;
+  StreamName?: string | null;
+  CrossingName?: string | null;
+  AdjacentLandowner?: string | null;
+  ManagingDivision?: string | null;
+  RoadSurface?: string | null;
+  RoadType?: string | null;
+  Passability?: string | null;
+  ESRIGNSS_LATITUDE?: number | null;
+  ESRIGNSS_LONGITUDE?: number | null;
+}
+
+function cleanStr(val: unknown): string {
+  return typeof val === 'string' ? val.trim() : '';
+}
+
+export function classifyPublicLandCategory(
+  ownership: string,
+  managementDescription: string,
+  siteName: string
+): PublicLandCategory {
+  const own = (ownership || '').trim().toLowerCase();
+  const mgmt = (managementDescription || '').trim().toLowerCase();
+  const name = (siteName || '').trim().toLowerCase();
+
+  if (
+    own.includes('federal') ||
+    own.includes('usfs') ||
+    own.includes('forest service') ||
+    mgmt.includes('national forest') ||
+    name.includes('national forest')
+  ) {
+    return 'national_forest';
+  }
+
+  if (
+    own.includes('state') ||
+    name.includes('state forest') ||
+    name.includes('state game') ||
+    name.includes('state park') ||
+    name.includes('state wildlife')
+  ) {
+    if (
+      mgmt.includes('park') ||
+      mgmt.includes('wildlife') ||
+      mgmt.includes('game') ||
+      name.includes('game area') ||
+      name.includes('wildlife area') ||
+      (!mgmt.includes('conservation') &&
+        !mgmt.includes('forest') &&
+        name.includes('state park'))
+    ) {
+      return 'state_park_game';
+    }
+    return 'state_forest';
+  }
+
+  return 'local_conservancy';
+}
+
+const ROAD_SURFACE_LABELS: Record<string, string> = {
+  '1': 'Gravel',
+  '2': 'Sand',
+  '3': 'Native Surface',
+  '4': 'Grass/Vegetated',
+};
+
+export function normalizeRoadSurface(raw: unknown): string {
+  const val = cleanStr(raw);
+  if (!val) {
+    return '';
+  }
+  const lower = val.toLowerCase();
+  if (
+    lower === '0' ||
+    lower === 'none' ||
+    lower === 'unknown' ||
+    lower === 'na' ||
+    lower === 'n/a' ||
+    lower === 'null' ||
+    lower === '-'
+  ) {
+    return '';
+  }
+  return ROAD_SURFACE_LABELS[val] ?? val;
+}
+
+export function classifyCrossingAccess(
+  adjacentLandowner: string,
+  managingDivision: string
+): 'public' | 'private' | 'unknown' {
+  const adj = (adjacentLandowner || '').trim().toLowerCase();
+  const div = (managingDivision || '').trim().toLowerCase();
+
+  const publicPattern =
+    /\b(state|federal|usfs|national\s+forest|state\s+forest|state\s+park|state\s+game|public|dnr|municipal|local\s+government|county\s+park|township\s+park|city\s+park|village\s+park|conservancy)\b/;
+  const privatePattern = /\b(private|posted|no\s+trespassing)\b/;
+
+  if (publicPattern.test(adj)) {
+    return 'public';
+  }
+
+  if (privatePattern.test(adj)) {
+    return 'private';
+  }
+
+  if (
+    /\b(usfs|public|state|federal|dnr|prd|frd|wld|fish|fisheries)\b/.test(div)
+  ) {
+    return 'public';
+  }
+
+  if (privatePattern.test(div)) {
+    return 'private';
+  }
+
+  return 'unknown';
+}
+
+function formatRampLabel(rampCode: number | null): string {
+  if (rampCode === 4) {
+    return 'Carry-down / Canoe / Drift';
+  }
+  if (typeof rampCode === 'number' && Number.isFinite(rampCode)) {
+    return `Ramp Code ${rampCode}`;
+  }
+  return 'Public Access';
+}
+
+function normalizeEglePublicLands(
+  raw: GeoJsonFeatureCollection<EglePublicLandRawProps>
+): GeoJsonFeature<PublicLandProperties>[] {
+  const features: GeoJsonFeature<PublicLandProperties>[] = [];
+
+  for (const feat of raw.features) {
+    const props = feat.properties;
+    const ownership = cleanStr(props.Ownership);
+    const publicAccess = cleanStr(props.PublicAccess);
+
+    if (
+      ownership.toLowerCase() === 'private' ||
+      publicAccess.toLowerCase() === 'closed'
+    ) {
+      continue;
+    }
+
+    const objectId = props.OBJECTID ?? features.length + 1;
+    const siteName = cleanStr(props.SiteName) || 'Public Conservation Land';
+    const managementDescription = cleanStr(props.ManagementDescription);
+    const { centerLat, centerLng } = featureCenterAndBbox(feat.geometry);
+    const id = `land-${objectId}`;
+
+    features.push({
+      type: 'Feature',
+      id,
+      geometry: feat.geometry,
+      properties: {
+        id,
+        siteName,
+        category: classifyPublicLandCategory(
+          ownership,
+          managementDescription,
+          siteName
+        ),
+        ownership: ownership || 'Public',
+        manager: cleanStr(props.Manager) || ownership || 'Public',
+        managementDescription,
+        publicAccess: publicAccess || 'Unknown',
+        acres:
+          typeof props.Acres === 'number' && Number.isFinite(props.Acres)
+            ? props.Acres
+            : null,
+        centerLat: Math.round(centerLat * 10000) / 10000,
+        centerLng: Math.round(centerLng * 10000) / 10000,
+      },
+    });
+  }
+
+  return features;
+}
+
+function normalizeUsfsForests(
+  raw: GeoJsonFeatureCollection<UsfsForestRawProps>
+): GeoJsonFeature<PublicLandProperties>[] {
+  const features: GeoJsonFeature<PublicLandProperties>[] = [];
+
+  for (const feat of raw.features) {
+    const props = feat.properties;
+    const objectId = props.objectid ?? features.length + 1;
+    const siteName = cleanStr(props.forestname) || 'National Forest';
+    const { centerLat, centerLng } = featureCenterAndBbox(feat.geometry);
+    const id = `usfs-${objectId}`;
+
+    features.push({
+      type: 'Feature',
+      id,
+      geometry: feat.geometry,
+      properties: {
+        id,
+        siteName,
+        category: 'national_forest',
+        ownership: 'Federal',
+        manager: 'USDA Forest Service',
+        managementDescription: 'National Forest Boundary',
+        publicAccess: 'Open',
+        acres:
+          typeof props.gis_acres === 'number' &&
+          Number.isFinite(props.gis_acres)
+            ? props.gis_acres
+            : null,
+        centerLat: Math.round(centerLat * 10000) / 10000,
+        centerLng: Math.round(centerLng * 10000) / 10000,
+      },
+    });
+  }
+
+  return features;
+}
+
+function normalizeBoatingAccess(
+  raw: GeoJsonFeatureCollection<BoatingAccessRawProps>
+): GeoJsonFeatureCollection<BoatingAccessProperties> {
+  const features: GeoJsonFeature<BoatingAccessProperties>[] = [];
+
+  for (const feat of raw.features) {
+    const props = feat.properties;
+    const objectId = props.OBJECTID ?? features.length + 1;
+    const { centerLat, centerLng } = featureCenterAndBbox(feat.geometry);
+    const lat =
+      typeof props.latitude === 'number' && Number.isFinite(props.latitude)
+        ? props.latitude
+        : centerLat;
+    const lng =
+      typeof props.longitude === 'number' && Number.isFinite(props.longitude)
+        ? props.longitude
+        : centerLng;
+    const rampCodeRaw = props.rampcode_new ?? props.rampcode ?? null;
+    const rampCode =
+      typeof rampCodeRaw === 'number' && Number.isFinite(rampCodeRaw)
+        ? rampCodeRaw
+        : null;
+    const id = `bas-${objectId}`;
+
+    features.push({
+      type: 'Feature',
+      id,
+      geometry:
+        feat.geometry.type === 'Point'
+          ? feat.geometry
+          : { type: 'Point', coordinates: [lng, lat] },
+      properties: {
+        id,
+        name:
+          cleanStr(props.name) ||
+          cleanStr(props.labelname) ||
+          'Boating Access Site',
+        waterbody: cleanStr(props.waterbody),
+        basType: cleanStr(props.bas_type) || 'Boating Access Site',
+        description: cleanStr(props.descrip),
+        rampCode,
+        rampLabel: formatRampLabel(rampCode),
+        recPassportRequired: cleanStr(props.recpassport).toLowerCase() === 'yes',
+        lat,
+        lng,
+      },
+    });
+  }
+
+  return { type: 'FeatureCollection', features };
+}
+
+export function normalizeStreamCrossings(
+  raw: GeoJsonFeatureCollection<StreamCrossingRawProps>
+): GeoJsonFeatureCollection<StreamCrossingProperties> {
+  const features: GeoJsonFeature<StreamCrossingProperties>[] = [];
+
+  for (const feat of raw.features) {
+    const props = feat.properties;
+    const objectId = props.OBJECTID ?? features.length + 1;
+    const { centerLat, centerLng } = featureCenterAndBbox(feat.geometry);
+    const lat =
+      typeof props.ESRIGNSS_LATITUDE === 'number' &&
+      Number.isFinite(props.ESRIGNSS_LATITUDE)
+        ? props.ESRIGNSS_LATITUDE
+        : centerLat;
+    const lng =
+      typeof props.ESRIGNSS_LONGITUDE === 'number' &&
+      Number.isFinite(props.ESRIGNSS_LONGITUDE)
+        ? props.ESRIGNSS_LONGITUDE
+        : centerLng;
+    const adjacentLandowner = cleanStr(props.AdjacentLandowner);
+    const managingDivision = cleanStr(props.ManagingDivision);
+    const id = `cross-${objectId}`;
+
+    features.push({
+      type: 'Feature',
+      id,
+      geometry:
+        feat.geometry.type === 'Point'
+          ? feat.geometry
+          : { type: 'Point', coordinates: [lng, lat] },
+      properties: {
+        id,
+        streamName: cleanStr(props.StreamName) || 'Stream Crossing',
+        crossingName: cleanStr(props.CrossingName) || 'Road Crossing',
+        accessStatus: classifyCrossingAccess(
+          adjacentLandowner,
+          managingDivision
+        ),
+        adjacentLandowner: adjacentLandowner || 'Road Right-of-Way / Unknown',
+        managingDivision,
+        roadSurface: normalizeRoadSurface(props.RoadSurface),
+        roadType: cleanStr(props.RoadType),
+        passability: cleanStr(props.Passability),
+        lat,
+        lng,
+      },
+    });
+  }
+
+  return { type: 'FeatureCollection', features };
+}
+
+function sanitizeFallbackCrossings(
+  crossings: GeoJsonFeature<StreamCrossingProperties>[]
+): GeoJsonFeature<StreamCrossingProperties>[] {
+  return crossings.map((feat) => {
+    const p = feat.properties;
+    const reclassified =
+      p.accessStatus === 'unknown'
+        ? classifyCrossingAccess(p.adjacentLandowner, p.managingDivision)
+        : p.accessStatus;
+    const cleanSurface = normalizeRoadSurface(p.roadSurface);
+    if (reclassified === p.accessStatus && cleanSurface === p.roadSurface) {
+      return feat;
+    }
+    return {
+      ...feat,
+      properties: {
+        ...p,
+        accessStatus: reclassified,
+        roadSurface: cleanSurface,
+      },
+    };
+  });
+}
+
+export async function loadPublicLandsForViewport(
+  bbox: BoundingBox,
+  zoom: number,
+  options: AccessViewportOptions = {}
+): Promise<PublicLandsViewportResult> {
+  // HARD GIS GUARDRAIL: Zero public land network requests below zoom 11.
+  if (zoom < GIS_GUARDRAILS.publicLandsMinZoom) {
+    return {
+      publicLands: { type: 'FeatureCollection', features: [] },
+      skippedBelowMinZoom: true,
+      isFallback: false,
+    };
+  }
+
+  if (options.signal?.aborted) {
+    const abortErr = new Error('Aborted');
+    abortErr.name = 'AbortError';
+    throw abortErr;
+  }
+
+  if (options.forceOffline) {
+    const bundle = await loadFallbackBundle(options.signal);
+    const filtered = bundle.publicLands.features.filter((feat) => {
+      const { bbox: featBbox } = featureCenterAndBbox(feat.geometry);
+      return bboxIntersects(featBbox, bbox);
+    });
+    return {
+      publicLands: { type: 'FeatureCollection', features: filtered },
+      skippedBelowMinZoom: false,
+      isFallback: true,
+      fallbackReason:
+        'Offline mode enabled — showing bundled Michigan public lands.',
+    };
+  }
+
+  const simplificationOffset = zoom >= 13 ? 0.0003 : 0.001;
+
+  const [egleSettled, usfsSettled] = await Promise.allSettled([
+    fetchArcGisBboxGeoJson<EglePublicLandRawProps>(
+      MICHIGAN_ENDPOINTS.publicConservationLands,
+      bbox,
+      {
+        where: "Ownership <> 'Private' AND PublicAccess <> 'Closed'",
+        outFields:
+          'OBJECTID,SiteId,SiteName,Ownership,Manager,ManagementDescription,PublicAccess,Acres',
+        maxAllowableOffset: simplificationOffset,
+        maxRecords: 1000,
+        signal: options.signal,
+      }
+    ),
+    fetchArcGisBboxGeoJson<UsfsForestRawProps>(
+      MICHIGAN_ENDPOINTS.usfsNationalForests,
+      bbox,
+      {
+        where: "region = '09'",
+        outFields: 'objectid,forestname,region,forestnumber,gis_acres',
+        maxAllowableOffset: simplificationOffset,
+        maxRecords: 100,
+        signal: options.signal,
+      }
+    ),
+  ]);
+
+  if (
+    options.signal?.aborted &&
+    ((egleSettled.status === 'rejected' && isAbortError(egleSettled.reason)) ||
+      (usfsSettled.status === 'rejected' && isAbortError(usfsSettled.reason)))
+  ) {
+    const abortErr = new Error('Aborted');
+    abortErr.name = 'AbortError';
+    throw abortErr;
+  }
+
+  if (egleSettled.status === 'rejected' && usfsSettled.status === 'rejected') {
+    const bundle = await loadFallbackBundle(options.signal);
+    const filtered = bundle.publicLands.features.filter((feat) => {
+      const { bbox: featBbox } = featureCenterAndBbox(feat.geometry);
+      return bboxIntersects(featBbox, bbox);
+    });
+    return {
+      publicLands: { type: 'FeatureCollection', features: filtered },
+      skippedBelowMinZoom: false,
+      isFallback: true,
+      fallbackReason:
+        'Upstream public land services unavailable — showing bundled public lands.',
+    };
+  }
+
+  const combined: GeoJsonFeature<PublicLandProperties>[] = [];
+  if (usfsSettled.status === 'fulfilled') {
+    combined.push(...normalizeUsfsForests(usfsSettled.value));
+  }
+  if (egleSettled.status === 'fulfilled') {
+    combined.push(...normalizeEglePublicLands(egleSettled.value));
+  }
+
+  return {
+    publicLands: { type: 'FeatureCollection', features: combined },
+    skippedBelowMinZoom: false,
+    isFallback: false,
+  };
+}
+
+export async function loadAccessPointsForViewport(
+  bbox: BoundingBox,
+  zoom: number,
+  options: AccessViewportOptions = {}
+): Promise<AccessPointsViewportResult> {
+  if (options.signal?.aborted) {
+    const abortErr = new Error('Aborted');
+    abortErr.name = 'AbortError';
+    throw abortErr;
+  }
+
+  const crossingsSkipped = zoom < GIS_GUARDRAILS.crossingsMinZoom;
+
+  if (options.forceOffline) {
+    const bundle = await loadFallbackBundle(options.signal);
+    const bas = bundle.boatingAccess.features.filter((f) =>
+      pointInBbox(f.properties.lng, f.properties.lat, bbox)
+    );
+    const crossings = crossingsSkipped
+      ? []
+      : sanitizeFallbackCrossings(
+          bundle.crossings.features.filter((f) =>
+            pointInBbox(f.properties.lng, f.properties.lat, bbox)
+          )
+        );
+    return {
+      boatingAccess: { type: 'FeatureCollection', features: bas },
+      crossings: { type: 'FeatureCollection', features: crossings },
+      crossingsSkippedBelowMinZoom: crossingsSkipped,
+      isFallback: true,
+      fallbackReason:
+        'Offline mode enabled — showing bundled access sites and crossings.',
+    };
+  }
+
+  const basPromise = fetchArcGisBboxGeoJson<BoatingAccessRawProps>(
+    MICHIGAN_ENDPOINTS.boatingAccessSites,
+    bbox,
+    {
+      outFields:
+        'OBJECTID,name,labelname,waterbody,bas_type,descrip,rampcode,rampcode_new,recpassport,latitude,longitude',
+      maxRecords: 1000,
+      signal: options.signal,
+    }
+  );
+
+  const crossingsPromise = crossingsSkipped
+    ? Promise.resolve<GeoJsonFeatureCollection<StreamCrossingRawProps>>({
+        type: 'FeatureCollection',
+        features: [],
+      })
+    : fetchArcGisBboxGeoJson<StreamCrossingRawProps>(
+        MICHIGAN_ENDPOINTS.streamCrossings,
+        bbox,
+        {
+          where:
+            "state_territory = 'MI' AND (DeleteSite IS NULL OR DeleteSite <> '1')",
+          outFields:
+            'OBJECTID,StreamName,CrossingName,AdjacentLandowner,ManagingDivision,RoadSurface,RoadType,Passability,ESRIGNSS_LATITUDE,ESRIGNSS_LONGITUDE',
+          maxRecords: 1000,
+          signal: options.signal,
+        }
+      );
+
+  const [basSettled, crossSettled] = await Promise.allSettled([
+    basPromise,
+    crossingsPromise,
+  ]);
+
+  if (
+    options.signal?.aborted &&
+    ((basSettled.status === 'rejected' && isAbortError(basSettled.reason)) ||
+      (crossSettled.status === 'rejected' && isAbortError(crossSettled.reason)))
+  ) {
+    const abortErr = new Error('Aborted');
+    abortErr.name = 'AbortError';
+    throw abortErr;
+  }
+
+  if (basSettled.status === 'rejected') {
+    const bundle = await loadFallbackBundle(options.signal);
+    const bas = bundle.boatingAccess.features.filter((f) =>
+      pointInBbox(f.properties.lng, f.properties.lat, bbox)
+    );
+    const crossings = crossingsSkipped
+      ? []
+      : sanitizeFallbackCrossings(
+          bundle.crossings.features.filter((f) =>
+            pointInBbox(f.properties.lng, f.properties.lat, bbox)
+          )
+        );
+    return {
+      boatingAccess: { type: 'FeatureCollection', features: bas },
+      crossings: { type: 'FeatureCollection', features: crossings },
+      crossingsSkippedBelowMinZoom: crossingsSkipped,
+      isFallback: true,
+      fallbackReason:
+        'Upstream access endpoints unavailable — showing bundled access snapshot.',
+    };
+  }
+
+  const boatingAccess = normalizeBoatingAccess(basSettled.value);
+  const crossings: GeoJsonFeatureCollection<StreamCrossingProperties> =
+    !crossingsSkipped && crossSettled.status === 'fulfilled'
+      ? normalizeStreamCrossings(crossSettled.value)
+      : { type: 'FeatureCollection', features: [] };
+
+  return {
+    boatingAccess,
+    crossings,
+    crossingsSkippedBelowMinZoom: crossingsSkipped,
+    isFallback: false,
+  };
+}
