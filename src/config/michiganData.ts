@@ -137,8 +137,10 @@ export const BASEMAP_CONFIGS: Record<BaseLayerId, BasemapLayerConfig> = {
     : {
         id: 'outdoors',
         label: 'Outdoors / Roads',
-        tiles: ['https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png'],
-        attribution: '© OpenStreetMap contributors © CARTO',
+        tiles: [
+          'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+        ],
+        attribution: 'Esri World Street Map · © OpenStreetMap contributors',
         maxzoom: 19,
         tileSize: 256,
       },
