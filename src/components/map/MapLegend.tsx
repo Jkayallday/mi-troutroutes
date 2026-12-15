@@ -65,12 +65,13 @@ export const MapLegend: React.FC<MapLegendProps> = ({
   const landColors = useMemo(() => {
     const raw = PUBLIC_LAND_COLORS as unknown as Record<string, unknown>;
     return {
-      stateForest: extractColor(raw?.state_forest, '#15803d'),
-      nationalForest: extractColor(raw?.national_forest, '#166534'),
-      stateParkGame: extractColor(raw?.state_park_game, '#65a30d'),
-      localConservancy: extractColor(raw?.local_conservancy, '#0f766e'),
+      stateForest: extractColor(raw?.state_forest, '#15803d', theme),
+      nationalForest: extractColor(raw?.national_forest, '#047857', theme),
+      stateParkGame: extractColor(raw?.state_park_game, '#65a30d', theme),
+      commercialForest: extractColor(raw?.commercial_forest, '#b45309', theme),
+      localConservancy: extractColor(raw?.local_conservancy, '#0f766e', theme),
     };
-  }, []);
+  }, [theme]);
 
   const modeTitle =
     mapMode === 'guide'
@@ -83,7 +84,7 @@ export const MapLegend: React.FC<MapLegendProps> = ({
     mapMode === 'guide'
       ? [tierColors.blueRibbon, tierColors.troutTrail, tierColors.designated]
       : mapMode === 'access'
-        ? ['#059669', '#64748b', landColors.stateForest, landColors.nationalForest]
+        ? ['#059669', landColors.stateForest, landColors.commercialForest, '#dc2626']
         : REG_ORDER.slice(0, 5).map((code) =>
             theme === 'dark'
               ? FO200_REGULATIONS[code].darkColor
@@ -94,10 +95,11 @@ export const MapLegend: React.FC<MapLegendProps> = ({
     <section
       id="map-legend"
       aria-label="Map Legend"
-      className={`field-panel fixed bottom-3 z-20 max-w-[calc(100vw-5.5rem)] rounded-xl sm:max-w-xs ${
-        filterOpen ? 'hidden sm:block sm:left-[414px]' : 'left-3'
+      className={`field-panel fixed bottom-[72px] z-20 max-w-[calc(100vw-5.5rem)] rounded-xl sm:max-w-xs ${
+        filterOpen
+          ? 'hidden sm:block sm:bottom-[76px] sm:left-[414px] xl:bottom-3'
+          : 'left-3 sm:bottom-3'
       }`}
-      style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
       <button
         id="map-legend-toggle"
@@ -160,7 +162,7 @@ export const MapLegend: React.FC<MapLegendProps> = ({
             <div className="space-y-1.5">
               <div className="flex items-center gap-2">
                 <span
-                  className="h-1.5 w-5 shrink-0 rounded-full"
+                  className="h-2 w-5 shrink-0 rounded-full"
                   style={{ backgroundColor: tierColors.blueRibbon }}
                 />
                 <span className="font-medium">Blue Ribbon Trout Stream</span>
@@ -174,28 +176,57 @@ export const MapLegend: React.FC<MapLegendProps> = ({
               </div>
               <div className="flex items-center gap-2">
                 <span
-                  className="h-1.5 w-5 shrink-0 rounded-full"
+                  className="h-1 w-5 shrink-0 rounded-full"
                   style={{ backgroundColor: tierColors.designated }}
                 />
                 <span className="font-medium">Designated Trout Stream</span>
               </div>
-              <div className="flex items-center gap-2 pt-0.5">
-                <span
-                  className="h-3 w-3 shrink-0 rounded-full border-2 border-white shadow-xs"
-                  style={{ backgroundColor: '#0284c7' }}
-                />
-                <span style={{ color: 'var(--text-secondary)' }}>Live USGS Stream Gauge</span>
-              </div>
               <div className="flex items-center gap-2">
                 <span
-                  className="h-3 w-3 shrink-0 rounded-sm border"
+                  className="h-2 w-5 shrink-0 rounded-full"
                   style={{
-                    backgroundColor: landColors.stateForest,
-                    opacity: 0.55,
-                    borderColor: landColors.stateForest,
+                    backgroundColor: tierColors.blueRibbon,
+                    boxShadow: '0 0 0 2px rgba(16, 185, 129, 0.45)',
                   }}
                 />
-                <span style={{ color: 'var(--text-secondary)' }}>Public Lands (Zoom 11+)</span>
+                <span style={{ color: 'var(--text-secondary)' }}>Public Access Corridor Halo</span>
+              </div>
+              <div className="grid grid-cols-2 gap-x-2 gap-y-1 pt-0.5 text-[11px]">
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className="h-3 w-3 shrink-0 rounded-sm border"
+                    style={{
+                      backgroundColor: landColors.stateForest,
+                      opacity: 0.65,
+                      borderColor: landColors.stateForest,
+                    }}
+                  />
+                  <span>Public Land (Z11+)</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className="h-3 w-3 shrink-0 rounded-sm"
+                    style={{
+                      backgroundColor: 'rgba(180, 83, 9, 0.25)',
+                      border: `1.5px dashed ${landColors.commercialForest}`,
+                    }}
+                  />
+                  <span>CFA Foot (Z11+)</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className="h-0.5 w-3.5 shrink-0"
+                    style={{ backgroundColor: 'var(--parcel-private-stroke)' }}
+                  />
+                  <span>Parcel Line (Z13+)</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className="h-2.5 w-2.5 shrink-0 rounded-full border border-white"
+                    style={{ backgroundColor: '#0284c7' }}
+                  />
+                  <span>USGS Gauge</span>
+                </div>
               </div>
             </div>
           )}
@@ -203,11 +234,17 @@ export const MapLegend: React.FC<MapLegendProps> = ({
           {mapMode === 'access' && (
             <div className="space-y-1.5">
               <div className="flex items-center gap-2">
-                <span className="h-1.5 w-5 shrink-0 rounded-full" style={{ backgroundColor: '#059669' }} />
+                <span
+                  className="h-2 w-5 shrink-0 rounded-full"
+                  style={{
+                    backgroundColor: '#059669',
+                    boxShadow: '0 0 0 2px rgba(16, 185, 129, 0.35)',
+                  }}
+                />
                 <span className="font-medium">Public Access Stream Corridor</span>
               </div>
               <div className="flex items-center gap-2">
-                <span className="h-1.5 w-5 shrink-0 rounded-full" style={{ backgroundColor: '#64748b' }} />
+                <span className="h-1 w-5 shrink-0 rounded-full" style={{ backgroundColor: '#64748b' }} />
                 <span className="font-medium">Limited / Unverified Corridor</span>
               </div>
               <div className="grid grid-cols-2 gap-x-2 gap-y-1 pt-0.5 text-[11px]">
@@ -228,6 +265,23 @@ export const MapLegend: React.FC<MapLegendProps> = ({
                 <div className="flex items-center gap-1.5">
                   <span
                     className="h-2.5 w-2.5 shrink-0 rounded-sm"
+                    style={{
+                      backgroundColor: 'rgba(180, 83, 9, 0.3)',
+                      border: `1.5px dashed ${landColors.commercialForest}`,
+                    }}
+                  />
+                  <span>Commercial Forest</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className="h-0.5 w-3.5 shrink-0"
+                    style={{ backgroundColor: 'var(--parcel-private-stroke)' }}
+                  />
+                  <span>Private Parcel</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className="h-2.5 w-2.5 shrink-0 rounded-sm"
                     style={{ backgroundColor: landColors.stateParkGame, opacity: 0.7 }}
                   />
                   <span>State Park / Game</span>
@@ -242,7 +296,7 @@ export const MapLegend: React.FC<MapLegendProps> = ({
               </div>
               <div className="flex items-center gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                 <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-amber-500" />
-                <span>Road/Trail Crossings appear at Z10.5+; Public Land at Z11+</span>
+                <span>Crossings Z10.5+ · Public/CFA Z11+ · Parcels Z13+</span>
               </div>
             </div>
           )}

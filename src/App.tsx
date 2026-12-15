@@ -1,14 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BASEMAP_CONFIGS,
+  DEFAULT_LAYER_VISIBILITY,
   GIS_GUARDRAILS,
   MICHIGAN_DEFAULT_VIEW,
   MICHIGAN_STATE_BBOX,
 } from './config/michiganData';
 import { TroutMap } from './components/map/TroutMap';
 import { ModeSwitcherBar } from './components/map/ModeSwitcherBar';
+import { BottomNavBar } from './components/map/BottomNavBar';
+import { MapLayersSheet } from './components/map/MapLayersSheet';
 import { MapLegend } from './components/map/MapLegend';
 import { StreamDetailDrawer } from './components/drawer/StreamDetailDrawer';
+import { ParcelDetailCard } from './components/drawer/ParcelDetailCard';
 import {
   FieldToolsDrawer,
   type FieldToolsTab,
@@ -25,9 +29,11 @@ import {
   loadAccessPointsForViewport,
   loadPublicLandsForViewport,
 } from './services/gis/accessService';
+import { loadParcelsForViewport } from './services/gis/propertyService';
 import {
   computePolylineMiles,
   distanceToStreamMiles,
+  featureCenterAndBbox,
 } from './services/gis/spatialUtils';
 import { loadStreamsForViewport } from './services/gis/streamService';
 import {
@@ -60,8 +66,10 @@ import type {
   BoundingBox,
   GeoJsonFeature,
   GeoJsonFeatureCollection,
+  LayerVisibilityState,
   MapMode,
   OfflineRegionRecord,
+  PropertyParcelProperties,
   PublicLandProperties,
   StreamCrossingProperties,
   StreamFeatureProperties,
@@ -74,6 +82,7 @@ import type {
 } from './types/trout';
 
 const THEME_STORAGE_KEY = 'mi_troutroutes_theme';
+const LAYERS_STORAGE_KEY = 'mi_troutroutes_layer_visibility';
 
 const EMPTY_STREAMS: GeoJsonFeatureCollection<StreamFeatureProperties> = {
   type: 'FeatureCollection',
@@ -81,6 +90,11 @@ const EMPTY_STREAMS: GeoJsonFeatureCollection<StreamFeatureProperties> = {
 };
 
 const EMPTY_PUBLIC_LANDS: GeoJsonFeatureCollection<PublicLandProperties> = {
+  type: 'FeatureCollection',
+  features: [],
+};
+
+const EMPTY_PARCELS: GeoJsonFeatureCollection<PropertyParcelProperties> = {
   type: 'FeatureCollection',
   features: [],
 };
@@ -118,16 +132,38 @@ function getInitialTheme(): ThemeMode {
   return 'light';
 }
 
+function getInitialLayerVisibility(): LayerVisibilityState {
+  try {
+    const raw = localStorage.getItem(LAYERS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<LayerVisibilityState>;
+      return {
+        ...DEFAULT_LAYER_VISIBILITY,
+        ...parsed,
+      };
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return { ...DEFAULT_LAYER_VISIBILITY };
+}
+
 export function App(): React.ReactElement {
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [baseLayer, setBaseLayer] = useState<BaseLayerId>('topo');
   const [mapMode, setMapMode] = useState<MapMode>('guide');
+  const [layerVisibility, setLayerVisibility] =
+    useState<LayerVisibilityState>(getInitialLayerVisibility);
+  const [layersSheetOpen, setLayersSheetOpen] = useState(false);
 
   const [viewportBbox, setViewportBbox] = useState<BoundingBox>(MICHIGAN_STATE_BBOX);
   const [zoom, setZoom] = useState<number>(MICHIGAN_DEFAULT_VIEW.zoom);
 
   const [streams, setStreams] = useState<GeoJsonFeatureCollection<StreamFeatureProperties>>(EMPTY_STREAMS);
   const [publicLands, setPublicLands] = useState<GeoJsonFeatureCollection<PublicLandProperties>>(EMPTY_PUBLIC_LANDS);
+  const [parcels, setParcels] = useState<GeoJsonFeatureCollection<PropertyParcelProperties>>(EMPTY_PARCELS);
+  const [activeCountySources, setActiveCountySources] = useState<string[]>([]);
+  const [countyCoverageAvailable, setCountyCoverageAvailable] = useState(false);
   const [boatingAccess, setBoatingAccess] = useState<GeoJsonFeatureCollection<BoatingAccessProperties>>(EMPTY_BOATING);
   const [crossings, setCrossings] = useState<GeoJsonFeatureCollection<StreamCrossingProperties>>(EMPTY_CROSSINGS);
   const [troutTrails, setTroutTrails] = useState<GeoJsonFeatureCollection<TroutTrailPointProperties>>(EMPTY_TRAILS);
@@ -142,6 +178,8 @@ export function App(): React.ReactElement {
 
   const [selectedStream, setSelectedStream] = useState<GeoJsonFeature<StreamFeatureProperties> | null>(null);
   const [tapLocation, setTapLocation] = useState<[number, number] | null>(null);
+  const [selectedProperty, setSelectedProperty] = useState<PropertyParcelProperties | null>(null);
+  const [selectedPropertyLocation, setSelectedPropertyLocation] = useState<[number, number] | null>(null);
   const [nearestGaugeTrend, setNearestGaugeTrend] = useState<UsgsGaugeTrend | null>(null);
   const [loadingTrend, setLoadingTrend] = useState(false);
 
@@ -157,6 +195,7 @@ export function App(): React.ReactElement {
   const [offlineRegions, setOfflineRegions] = useState<OfflineRegionRecord[]>([]);
   const [offlineSelectMode, setOfflineSelectMode] = useState(false);
   const [offlineDraftBbox, setOfflineDraftBbox] = useState<BoundingBox | null>(null);
+  const [offlineRegionNameSeed, setOfflineRegionNameSeed] = useState<string | null>(null);
 
   const [measureMode, setMeasureMode] = useState(false);
   const [measurePoints, setMeasurePoints] = useState<[number, number][]>([]);
@@ -169,7 +208,25 @@ export function App(): React.ReactElement {
   } | null>(null);
 
   const viewportAbortRef = useRef<AbortController | null>(null);
+  const privateParcelsEnabledRef = useRef(layerVisibility.privateParcels);
+  privateParcelsEnabledRef.current = layerVisibility.privateParcels;
   const effectiveOffline = isOfflineSimulated || isBrowserOffline;
+
+  useEffect(
+    () => () => {
+      viewportAbortRef.current?.abort();
+    },
+    [],
+  );
+
+  // Persist layer visibility preferences
+  useEffect(() => {
+    try {
+      localStorage.setItem(LAYERS_STORAGE_KEY, JSON.stringify(layerVisibility));
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [layerVisibility]);
 
   // Apply theme attribute to document root
   useEffect(() => {
@@ -272,12 +329,15 @@ export function App(): React.ReactElement {
     };
   }, [effectiveOffline]);
 
-  // Viewport data loader (strict bbox + zoom-11 public land gate + IDB offline read-through)
+  // Viewport data loader (strict bbox + zoom-11 public land gate + zoom-13 parcel gate + IDB offline read-through)
   const loadViewportLayers = useCallback(
     async (bbox: BoundingBox, nextZoom: number, offlineNow: boolean) => {
       viewportAbortRef.current?.abort();
       const controller = new AbortController();
       viewportAbortRef.current = controller;
+
+      const shouldFetchParcels =
+        nextZoom >= GIS_GUARDRAILS.dnrParcelDetailMinZoom && privateParcelsEnabledRef.current;
 
       // Read IndexedDB first when offline
       if (offlineNow) {
@@ -292,6 +352,15 @@ export function App(): React.ReactElement {
                 ? { type: 'FeatureCollection', features: cached.publicLands }
                 : EMPTY_PUBLIC_LANDS,
             );
+            const restoredParcels = shouldFetchParcels ? cached.parcels : [];
+            setParcels(
+              shouldFetchParcels
+                ? { type: 'FeatureCollection', features: cached.parcels }
+                : EMPTY_PARCELS,
+            );
+            if (restoredParcels.length === 0) {
+              setActiveCountySources([]);
+            }
             setBoatingAccess({ type: 'FeatureCollection', features: cached.boatingAccess });
             setCrossings(
               nextZoom >= GIS_GUARDRAILS.crossingsMinZoom
@@ -311,7 +380,7 @@ export function App(): React.ReactElement {
       }
 
       try {
-        const [streamRes, publicLandRes, accessRes] = await Promise.all([
+        const [streamRes, publicLandRes, accessRes, parcelRes] = await Promise.all([
           loadStreamsForViewport(bbox, nextZoom, {
             signal: controller.signal,
             forceOffline: offlineNow,
@@ -324,6 +393,12 @@ export function App(): React.ReactElement {
             signal: controller.signal,
             forceOffline: offlineNow,
           }),
+          shouldFetchParcels
+            ? loadParcelsForViewport(bbox, nextZoom, {
+                signal: controller.signal,
+                forceOffline: offlineNow,
+              })
+            : Promise.resolve(null),
         ]);
 
         if (controller.signal.aborted) return;
@@ -339,6 +414,15 @@ export function App(): React.ReactElement {
                 ? { type: 'FeatureCollection', features: cached.publicLands }
                 : EMPTY_PUBLIC_LANDS,
             );
+            const restoredParcels = shouldFetchParcels ? cached.parcels : [];
+            setParcels(
+              shouldFetchParcels
+                ? { type: 'FeatureCollection', features: cached.parcels }
+                : EMPTY_PARCELS,
+            );
+            if (restoredParcels.length === 0) {
+              setActiveCountySources([]);
+            }
             setBoatingAccess({ type: 'FeatureCollection', features: cached.boatingAccess });
             setCrossings(
               nextZoom >= GIS_GUARDRAILS.crossingsMinZoom
@@ -356,6 +440,15 @@ export function App(): React.ReactElement {
         setPublicLands(publicLandRes.publicLands);
         setBoatingAccess(accessRes.boatingAccess);
         setCrossings(accessRes.crossings);
+        if (parcelRes) {
+          setParcels(parcelRes.parcels);
+          setActiveCountySources(parcelRes.activeCountySources);
+          setCountyCoverageAvailable(parcelRes.countyCoverageAvailable);
+        } else {
+          setParcels(EMPTY_PARCELS);
+          setActiveCountySources([]);
+          setCountyCoverageAvailable(false);
+        }
         setGisFallback(
           streamRes.isFallback || publicLandRes.isFallback || accessRes.isFallback,
         );
@@ -368,6 +461,7 @@ export function App(): React.ReactElement {
             boatingAccess: accessRes.boatingAccess.features,
             crossings: accessRes.crossings.features,
             troutTrails: streamRes.troutTrails.features,
+            parcels: parcelRes?.parcels.features,
           });
         }
       } catch (err) {
@@ -394,6 +488,27 @@ export function App(): React.ReactElement {
       effectiveOffline,
     );
   }, [effectiveOffline, loadViewportLayers]);
+
+  // Trigger parcel load when user toggles Property Parcels ON while already at zoom >= 13
+  const prevParcelsToggleRef = useRef(layerVisibility.privateParcels);
+  useEffect(() => {
+    if (prevParcelsToggleRef.current === layerVisibility.privateParcels) {
+      return;
+    }
+    prevParcelsToggleRef.current = layerVisibility.privateParcels;
+    if (!layerVisibility.privateParcels) {
+      setParcels(EMPTY_PARCELS);
+      setActiveCountySources([]);
+      return;
+    }
+    if (latestViewportRef.current.zoom >= GIS_GUARDRAILS.dnrParcelDetailMinZoom) {
+      void loadViewportLayers(
+        latestViewportRef.current.bbox,
+        latestViewportRef.current.zoom,
+        effectiveOffline,
+      );
+    }
+  }, [layerVisibility.privateParcels, effectiveOffline, loadViewportLayers]);
 
   const handleViewportChange = useCallback(
     (bbox: BoundingBox, nextZoom: number) => {
@@ -520,7 +635,10 @@ export function App(): React.ReactElement {
   const handleSelectStream = useCallback((feat: GeoJsonFeature<StreamFeatureProperties>) => {
     setSelectedStream(feat);
     setTapLocation([feat.properties.centerLng, feat.properties.centerLat]);
+    setSelectedProperty(null);
+    setSelectedPropertyLocation(null);
     setFilterOpen(false);
+    setLayersSheetOpen(false);
     setFieldToolsOpen(false);
   }, []);
 
@@ -528,7 +646,10 @@ export function App(): React.ReactElement {
     (feat: GeoJsonFeature<StreamFeatureProperties>) => {
       setSelectedStream(feat);
       setTapLocation([feat.properties.centerLng, feat.properties.centerLat]);
+      setSelectedProperty(null);
+      setSelectedPropertyLocation(null);
       setFilterOpen(false);
+      setLayersSheetOpen(false);
       setFieldToolsOpen(false);
       setFlyToTarget({
         lat: feat.properties.centerLat,
@@ -538,6 +659,18 @@ export function App(): React.ReactElement {
       });
     },
     [zoom],
+  );
+
+  const handleSelectProperty = useCallback(
+    (property: PropertyParcelProperties, lngLat: [number, number]) => {
+      setSelectedProperty(property);
+      setSelectedPropertyLocation(lngLat);
+      setSelectedStream(null);
+      setFilterOpen(false);
+      setLayersSheetOpen(false);
+      setFieldToolsOpen(false);
+    },
+    [],
   );
 
   const handleFlyTo = useCallback((lat: number, lng: number, targetZoom = 11.5) => {
@@ -565,6 +698,7 @@ export function App(): React.ReactElement {
           category: 'Access',
         });
         setSelectedStream(null);
+        setSelectedProperty(null);
         setFieldToolsTab('waypoints');
         setFieldToolsOpen(true);
       }
@@ -581,7 +715,46 @@ export function App(): React.ReactElement {
         category: 'Fish Caught',
       });
       setSelectedStream(null);
+      setSelectedProperty(null);
       setFieldToolsTab('waypoints');
+      setFieldToolsOpen(true);
+    },
+    [],
+  );
+
+  const handleDropWaypointFromProperty = useCallback(
+    (coords: [number, number], label: string) => {
+      setWaypointDraftSeed({
+        lat: coords[1],
+        lng: coords[0],
+        title: label,
+        category: 'Access',
+      });
+      setSelectedProperty(null);
+      setSelectedStream(null);
+      setFieldToolsTab('waypoints');
+      setFieldToolsOpen(true);
+    },
+    [],
+  );
+
+  const handleDownloadStreamOffline = useCallback(
+    (stream: GeoJsonFeature<StreamFeatureProperties>) => {
+      const { bbox } = featureCenterAndBbox(stream.geometry);
+      const pad = 0.06;
+      const seededBbox: BoundingBox = [
+        bbox[0] - pad,
+        bbox[1] - pad,
+        bbox[2] + pad,
+        bbox[3] + pad,
+      ];
+      setOfflineDraftBbox(seededBbox);
+      setOfflineRegionNameSeed(`${stream.properties.name} Sector`);
+      setSelectedStream(null);
+      setSelectedProperty(null);
+      setFilterOpen(false);
+      setLayersSheetOpen(false);
+      setFieldToolsTab('offline');
       setFieldToolsOpen(true);
     },
     [],
@@ -619,6 +792,7 @@ export function App(): React.ReactElement {
     setOfflineDraftBbox(bbox);
     setOfflineSelectMode(false);
     setSelectedStream(null);
+    setSelectedProperty(null);
     setFieldToolsTab('offline');
     setFieldToolsOpen(true);
   }, []);
@@ -690,6 +864,7 @@ export function App(): React.ReactElement {
         boatingAccess: regionBas,
         crossings: regionCrossings,
         troutTrails: regionTrails,
+        parcels: parcels.features,
         gauges,
         gaugeTrends: regionGaugeTrends,
         onProgress,
@@ -703,6 +878,7 @@ export function App(): React.ReactElement {
       boatingAccess.features,
       crossings.features,
       troutTrails.features,
+      parcels.features,
       gauges,
       baseLayer,
       effectiveOffline,
@@ -727,20 +903,88 @@ export function App(): React.ReactElement {
     [measurePoints],
   );
 
+  const filteredStreamsCollection = useMemo<GeoJsonFeatureCollection<StreamFeatureProperties>>(
+    () => ({
+      type: 'FeatureCollection',
+      features: filteredStreamFeatures,
+    }),
+    [filteredStreamFeatures],
+  );
+
+  const hasCustomLayerSettings = useMemo(
+    () =>
+      Object.keys(DEFAULT_LAYER_VISIBILITY).some(
+        (key) =>
+          layerVisibility[key as keyof LayerVisibilityState] !==
+          DEFAULT_LAYER_VISIBILITY[key as keyof LayerVisibilityState],
+      ),
+    [layerVisibility],
+  );
+
+  const handleToggleMeasureMode = useCallback(() => {
+    setMeasureMode((prev) => {
+      const next = !prev;
+      if (next) {
+        setDropWaypointMode(false);
+        setOfflineSelectMode(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleLayers = useCallback(() => {
+    setLayersSheetOpen((prev) => !prev);
+    setFilterOpen(false);
+    setFieldToolsOpen(false);
+    setSelectedStream(null);
+    setSelectedProperty(null);
+    setSelectedPropertyLocation(null);
+  }, []);
+
+  const handleToggleFilters = useCallback(() => {
+    setFilterOpen((prev) => !prev);
+    setLayersSheetOpen(false);
+    setFieldToolsOpen(false);
+    setSelectedStream(null);
+    setSelectedProperty(null);
+    setSelectedPropertyLocation(null);
+  }, []);
+
+  const handleOpenWaypoints = useCallback(() => {
+    setSelectedStream(null);
+    setSelectedProperty(null);
+    setFieldToolsTab('waypoints');
+    setFieldToolsOpen(true);
+    setFilterOpen(false);
+    setLayersSheetOpen(false);
+  }, []);
+
+  const handleOpenOffline = useCallback(() => {
+    setSelectedStream(null);
+    setSelectedProperty(null);
+    setFieldToolsTab('offline');
+    setFieldToolsOpen(true);
+    setFilterOpen(false);
+    setLayersSheetOpen(false);
+  }, []);
+
   return (
     <main className="relative h-screen w-screen overflow-hidden">
       <TroutMap
         baseLayer={baseLayer}
         mapMode={mapMode}
         theme={theme}
-        streams={streams}
+        streams={filteredStreamsCollection}
         publicLands={publicLands}
+        parcels={parcels}
         boatingAccess={boatingAccess}
         crossings={crossings}
         troutTrails={troutTrails}
         gauges={gauges}
         waypoints={waypoints}
         selectedStreamId={selectedStream?.properties.id ?? null}
+        selectedPropertyId={selectedProperty?.id ?? null}
+        layerVisibility={layerVisibility}
         filter={filter}
         measurePoints={measurePoints}
         measureMode={measureMode}
@@ -748,9 +992,10 @@ export function App(): React.ReactElement {
         offlineSelectMode={offlineSelectMode}
         offlineDraftBbox={offlineDraftBbox}
         flyToTarget={flyToTarget}
-        rightDrawerOpen={Boolean(selectedStream) || fieldToolsOpen}
+        rightDrawerOpen={Boolean(selectedStream || selectedProperty || fieldToolsOpen)}
         onViewportChange={handleViewportChange}
         onSelectStream={handleSelectStream}
+        onSelectProperty={handleSelectProperty}
         onMapClickAction={handleMapClickAction}
         onOfflineBboxSelect={handleOfflineBboxSelect}
       />
@@ -769,45 +1014,51 @@ export function App(): React.ReactElement {
         isBrowserOffline={isBrowserOffline}
         onToggleOfflineSimulated={handleToggleOfflineSimulated}
         streams={filteredStreamFeatures}
-        activeFilterCount={activeFilterCount}
-        waypointCount={waypoints.length}
         measureMode={measureMode}
         measurePoints={measurePoints}
         measurePointsCount={measurePoints.length}
         measureDistanceMiles={measureDistanceMiles}
-        onToggleMeasureMode={() => {
-          setMeasureMode((prev) => {
-            const next = !prev;
-            if (next) {
-              setDropWaypointMode(false);
-              setOfflineSelectMode(false);
-            }
-            return next;
-          });
-        }}
+        onToggleMeasureMode={handleToggleMeasureMode}
         onUndoMeasurePoint={() => setMeasurePoints((prev) => prev.slice(0, -1))}
         onClearMeasure={() => {
           setMeasurePoints([]);
           setMeasureMode(false);
         }}
-        onOpenFilters={() => {
-          setFilterOpen((prev) => !prev);
-          setFieldToolsOpen(false);
-        }}
-        onOpenWaypoints={() => {
-          setSelectedStream(null);
-          setFieldToolsTab('waypoints');
-          setFieldToolsOpen(true);
-          setFilterOpen(false);
-        }}
-        onOpenOffline={() => {
-          setSelectedStream(null);
-          setFieldToolsTab('offline');
-          setFieldToolsOpen(true);
-          setFilterOpen(false);
-        }}
         onSelectSearchResult={handleSelectSearchResult}
         onFlyTo={handleFlyTo}
+      />
+
+      <BottomNavBar
+        layersOpen={layersSheetOpen}
+        filterOpen={filterOpen}
+        waypointsOpen={fieldToolsOpen && fieldToolsTab === 'waypoints'}
+        offlineOpen={fieldToolsOpen && fieldToolsTab === 'offline'}
+        measureMode={measureMode}
+        activeFilterCount={activeFilterCount}
+        waypointCount={waypoints.length}
+        hasCustomLayerSettings={hasCustomLayerSettings}
+        onToggleLayers={handleToggleLayers}
+        onToggleFilters={handleToggleFilters}
+        onOpenWaypoints={handleOpenWaypoints}
+        onToggleMeasure={handleToggleMeasureMode}
+        onOpenOffline={handleOpenOffline}
+      />
+
+      <MapLayersSheet
+        isOpen={layersSheetOpen}
+        onClose={() => setLayersSheetOpen(false)}
+        baseLayer={baseLayer}
+        onChangeBaseLayer={setBaseLayer}
+        mapMode={mapMode}
+        onChangeMapMode={setMapMode}
+        layerVisibility={layerVisibility}
+        onChangeLayerVisibility={setLayerVisibility}
+        zoom={zoom}
+        currentCenter={currentCenter}
+        activeCountySources={activeCountySources}
+        countyCoverageAvailable={countyCoverageAvailable}
+        onFlyTo={handleFlyTo}
+        theme={theme}
       />
 
       <MapLegend
@@ -816,7 +1067,7 @@ export function App(): React.ReactElement {
         visibleStreamCount={filteredStreamFeatures.length}
         totalStreamCount={streams.features.length}
         theme={theme}
-        filterOpen={filterOpen}
+        filterOpen={filterOpen || layersSheetOpen}
       />
 
       <FilterPanel
@@ -841,8 +1092,19 @@ export function App(): React.ReactElement {
         crossings={crossings}
         onClose={() => setSelectedStream(null)}
         onDropWaypoint={handleDropWaypointFromStream}
+        onDownloadStreamOffline={handleDownloadStreamOffline}
         onFlyTo={handleFlyTo}
         theme={theme}
+      />
+
+      <ParcelDetailCard
+        property={selectedProperty}
+        location={selectedPropertyLocation}
+        onClose={() => {
+          setSelectedProperty(null);
+          setSelectedPropertyLocation(null);
+        }}
+        onDropWaypoint={handleDropWaypointFromProperty}
       />
 
       <FieldToolsDrawer
@@ -886,6 +1148,7 @@ export function App(): React.ReactElement {
           });
         }}
         offlineDraftBbox={offlineDraftBbox}
+        offlineRegionNameSeed={offlineRegionNameSeed}
         onSetOfflineDraftBbox={setOfflineDraftBbox}
         onDownloadOfflineRegion={handleDownloadOfflineRegion}
         onDeleteOfflineRegion={handleDeleteOfflineRegion}

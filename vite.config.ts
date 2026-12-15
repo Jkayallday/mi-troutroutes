@@ -164,6 +164,18 @@ export default defineConfig({
             },
           },
           {
+            urlPattern:
+              /^https:\/\/(services\.arcgis\.com|gis\.kentcountymi\.gov|gis\.miottawa\.org|gis\.emmetcounty\.org|services6\.arcgis\.com|services9\.arcgis\.com)\/.*/i,
+            handler: 'StaleWhileRevalidate',
+            options: {
+              cacheName: 'mi-property-parcels-cache',
+              expiration: {
+                maxEntries: 150,
+                maxAgeSeconds: 60 * 60 * 24 * 14,
+              },
+            },
+          },
+          {
             urlPattern: /^https:\/\/waterservices\.usgs\.gov\/.*/i,
             handler: 'NetworkFirst',
             options: {

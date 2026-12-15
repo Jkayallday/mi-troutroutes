@@ -1,9 +1,12 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Anchor,
   Award,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Download,
   Droplets,
   ExternalLink,
   Fish,
@@ -45,6 +48,7 @@ export interface StreamDetailDrawerProps {
   crossings: GeoJsonFeatureCollection<StreamCrossingProperties>;
   onClose: () => void;
   onDropWaypoint: (stream: GeoJsonFeature<StreamFeatureProperties>, coords: [number, number]) => void;
+  onDownloadStreamOffline?: (stream: GeoJsonFeature<StreamFeatureProperties>) => void;
   onFlyTo?: (lat: number, lng: number, zoom?: number) => void;
   theme?: ThemeMode;
 }
@@ -117,9 +121,22 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
   crossings,
   onClose,
   onDropWaypoint,
+  onDownloadStreamOffline,
   onFlyTo,
   theme = 'light',
 }) => {
+  const [isExpanded, setIsExpanded] = useState<boolean>(() =>
+    typeof window === 'undefined' ? true : window.innerWidth >= 640,
+  );
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 640) {
+      setIsExpanded(false);
+    } else {
+      setIsExpanded(true);
+    }
+  }, [stream?.properties.id]);
+
   const anchorLat = tapLocation ? tapLocation[1] : stream?.properties.centerLat ?? 44.3148;
   const anchorLng = tapLocation ? tapLocation[0] : stream?.properties.centerLng ?? -85.6024;
 
@@ -159,9 +176,16 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
     return bestWithData ?? bestAny;
   }, [stream, explicitNearestGauge, gauges, anchorLat, anchorLng]);
 
-  const nearbyAccessItems = useMemo<NearbyAccessItem[]>(() => {
-    if (!stream) return [];
+  const { nearbyAccessItems, totalNearbyAccessCount, nearbyBoatRampCount } = useMemo(() => {
+    if (!stream) {
+      return {
+        nearbyAccessItems: [] as NearbyAccessItem[],
+        totalNearbyAccessCount: 0,
+        nearbyBoatRampCount: 0,
+      };
+    }
     const items: NearbyAccessItem[] = [];
+    let rampCount = 0;
 
     for (const feat of boatingAccess.features) {
       const p = feat.properties;
@@ -170,6 +194,7 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
         ? tapDist
         : Math.min(tapDist, distanceToStreamMiles(p.lat, p.lng, stream));
       if (dist <= 8) {
+        rampCount += 1;
         items.push({
           id: `bas-${p.id}`,
           kind: 'boating',
@@ -215,7 +240,11 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
     }
 
     items.sort((a, b) => a.distanceMi - b.distanceMi);
-    return items.slice(0, 4);
+    return {
+      nearbyAccessItems: items.slice(0, 4),
+      totalNearbyAccessCount: items.length,
+      nearbyBoatRampCount: rampCount,
+    };
   }, [stream, tapLocation, boatingAccess.features, crossings.features, anchorLat, anchorLng]);
 
   const hasDischargeTrend = useMemo(
@@ -316,18 +345,44 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
   const streamSubtitle = [watershedPart, huc8Part, `${p.lengthKm.toFixed(1)} km reach`]
     .filter(Boolean)
     .join(' · ');
+  const reachMiles = p.lengthKm * 0.621371;
+  const streamDirectionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${anchorLat},${anchorLng}`;
 
   return (
     <aside
       id="stream-detail-drawer"
       role="dialog"
       aria-label={`${p.name} stream details`}
-      className="field-panel-solid fixed inset-x-0 bottom-0 z-40 flex max-h-[min(58vh,calc(100vh-var(--header-drawer-top,14rem)-8.75rem))] flex-col overflow-hidden rounded-t-2xl sm:top-[var(--header-drawer-top,11rem)] sm:right-3 sm:bottom-3 sm:left-auto sm:max-h-[calc(100vh-var(--header-drawer-top,11rem)-0.75rem)] sm:w-[430px] sm:rounded-2xl"
+      className={`field-panel-solid fixed inset-x-0 bottom-0 z-40 flex flex-col overflow-hidden rounded-t-2xl transition-all sm:top-[var(--header-drawer-top,5.5rem)] sm:right-3 sm:bottom-3 sm:left-auto sm:max-h-[calc(100vh-var(--header-drawer-top,5.5rem)-0.75rem)] sm:w-[430px] sm:rounded-2xl ${
+        isExpanded
+          ? 'max-h-[min(78vh,calc(100vh-var(--header-drawer-top,5.5rem)-0.75rem))]'
+          : 'max-h-[240px] sm:max-h-[calc(100vh-var(--header-drawer-top,5.5rem)-0.75rem)]'
+      }`}
     >
-      {/* Mobile drag indicator */}
-      <div className="flex justify-center pt-2 sm:hidden" aria-hidden="true">
-        <span className="h-1 w-10 rounded-full bg-current opacity-25" />
-      </div>
+      {/* Mobile Peek / Expand Handle */}
+      <button
+        id="stream-drawer-peek-toggle"
+        type="button"
+        onClick={() => setIsExpanded((prev) => !prev)}
+        aria-expanded={isExpanded}
+        className="flex w-full items-center justify-center gap-1.5 pt-2 pb-1 text-[11px] font-bold sm:hidden"
+        style={{ color: 'var(--text-muted)' }}
+      >
+        <span className="h-1 w-9 rounded-full bg-current opacity-30" aria-hidden="true" />
+        <span className="inline-flex items-center gap-0.5">
+          {isExpanded ? (
+            <>
+              <ChevronDown className="h-3.5 w-3.5" />
+              Collapse
+            </>
+          ) : (
+            <>
+              <ChevronUp className="h-3.5 w-3.5" />
+              Expand Details
+            </>
+          )}
+        </span>
+      </button>
 
       {/* Header */}
       <div
@@ -374,6 +429,21 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
                 Designated Trout Stream
               </span>
             )}
+
+            {/* Mobile Peek Live Flow / Temp Pill */}
+            {!isExpanded && gauge && (gauge.dischargeCfs !== null || gauge.waterTempF !== null) && (
+              <span
+                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold tabular-nums sm:hidden"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  color: 'var(--accent-river)',
+                }}
+              >
+                {gauge.dischargeCfs !== null ? `${Math.round(gauge.dischargeCfs)} cfs` : ''}
+                {gauge.dischargeCfs !== null && gauge.waterTempF !== null ? ' · ' : ''}
+                {gauge.waterTempF !== null ? `${gauge.waterTempF.toFixed(1)}°F` : ''}
+              </span>
+            )}
           </div>
 
           <h2
@@ -404,8 +474,146 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
         </button>
       </div>
 
-      {/* Scrollable Body */}
-      <div className="field-scroll flex-1 space-y-4 overflow-y-auto p-4">
+      {/* Scrollable Body (shown on desktop or when expanded on mobile) */}
+      <div
+        className={`field-scroll flex-1 space-y-4 overflow-y-auto p-4 ${
+          isExpanded ? 'block' : 'hidden sm:block'
+        }`}
+      >
+        {/* 4-Stat Quick Summary Strip */}
+        <div
+          id="stream-quick-stats"
+          className="grid grid-cols-4 gap-1.5 text-center"
+        >
+          <div
+            className="rounded-xl border px-1.5 py-2"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-elevated)',
+            }}
+          >
+            <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
+              Reach
+            </div>
+            <div className="mt-0.5 text-xs font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+              {reachMiles.toFixed(1)} mi
+            </div>
+          </div>
+
+          <div
+            className="rounded-xl border px-1.5 py-2"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-elevated)',
+            }}
+          >
+            <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
+              Access Pts
+            </div>
+            <div className="mt-0.5 text-xs font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+              {totalNearbyAccessCount}
+            </div>
+          </div>
+
+          <div
+            className="rounded-xl border px-1.5 py-2"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-elevated)',
+            }}
+          >
+            <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
+              Boat Ramps
+            </div>
+            <div className="mt-0.5 text-xs font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+              {nearbyBoatRampCount}
+            </div>
+          </div>
+
+          <div
+            className="rounded-xl border px-1.5 py-2"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-elevated)',
+            }}
+          >
+            <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
+              Public
+            </div>
+            <div
+              className="mt-0.5 text-xs font-extrabold"
+              style={{
+                color: p.hasPublicAccess ? 'var(--accent-primary)' : 'var(--accent-amber)',
+              }}
+            >
+              {p.hasPublicAccess ? 'Yes' : 'Check'}
+            </div>
+          </div>
+        </div>
+
+        {/* TroutRoutes Quick Action Row */}
+        <div className="grid grid-cols-3 gap-2">
+          <a
+            href={streamDirectionsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-2 py-1.5 text-xs font-bold"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-elevated)',
+              color: 'var(--accent-river)',
+            }}
+          >
+            <Navigation className="h-3.5 w-3.5 shrink-0" />
+            Directions
+          </a>
+
+          <button
+            type="button"
+            onClick={() => onDropWaypoint(stream, [anchorLng, anchorLat])}
+            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-2 py-1.5 text-xs font-bold"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-elevated)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <MapPin className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-amber)' }} />
+            Drop Pin
+          </button>
+
+          {onDownloadStreamOffline ? (
+            <button
+              id="drawer-offline-stream-btn"
+              type="button"
+              onClick={() => onDownloadStreamOffline(stream)}
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-2 py-1.5 text-xs font-bold"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-elevated)',
+                color: 'var(--accent-primary)',
+              }}
+            >
+              <Download className="h-3.5 w-3.5 shrink-0" />
+              Offline
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onFlyTo?.(anchorLat, anchorLng, 12.5)}
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-2 py-1.5 text-xs font-bold"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-elevated)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <Navigation className="h-3.5 w-3.5 shrink-0" />
+              Locate
+            </button>
+          )}
+        </div>
+
         {/* Annual DNR Verification Badge */}
         <div
           id="dnr-verified-badge"

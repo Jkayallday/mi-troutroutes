@@ -1,14 +1,16 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import { Crosshair, Minus, Plus } from 'lucide-react';
 import {
   BASEMAP_CONFIGS,
+  DEFAULT_LAYER_VISIBILITY,
   FO200_REGULATIONS,
   GIS_GUARDRAILS,
   MAPLIBRE_GLYPHS_URL,
   MICHIGAN_BOUNDS,
   MICHIGAN_CENTER_LNGLAT,
   MICHIGAN_DEFAULT_VIEW,
+  PROPERTY_PARCEL_COLORS,
   PUBLIC_LAND_COLORS,
   QUALITY_TIER_COLORS,
   WAYPOINT_CATEGORY_META,
@@ -17,14 +19,16 @@ import {
   registerOfflineTileProtocol,
   toCachedTileUrl,
 } from '../../pwa/offlineTileProtocol';
-import { distanceToStreamMiles } from '../../services/gis/spatialUtils';
+import { buildPropertyFromPublicLand } from '../../services/gis/propertyService';
 import type {
   BaseLayerId,
   BoatingAccessProperties,
   BoundingBox,
   GeoJsonFeature,
   GeoJsonFeatureCollection,
+  LayerVisibilityState,
   MapMode,
+  PropertyParcelProperties,
   PublicLandProperties,
   StreamCrossingProperties,
   StreamFeatureProperties,
@@ -41,12 +45,15 @@ export interface TroutMapProps {
   theme: ThemeMode;
   streams: GeoJsonFeatureCollection<StreamFeatureProperties>;
   publicLands: GeoJsonFeatureCollection<PublicLandProperties>;
+  parcels?: GeoJsonFeatureCollection<PropertyParcelProperties>;
   boatingAccess: GeoJsonFeatureCollection<BoatingAccessProperties>;
   crossings: GeoJsonFeatureCollection<StreamCrossingProperties>;
   troutTrails: GeoJsonFeatureCollection<TroutTrailPointProperties>;
   gauges: UsgsGaugeReading[];
   waypoints: WaypointRecord[];
   selectedStreamId: string | null;
+  selectedPropertyId?: string | null;
+  layerVisibility?: LayerVisibilityState;
   filter: StreamFilterState;
   measurePoints: [number, number][];
   measureMode: boolean;
@@ -57,11 +64,17 @@ export interface TroutMapProps {
   rightDrawerOpen?: boolean;
   onViewportChange: (bbox: BoundingBox, zoom: number) => void;
   onSelectStream: (stream: GeoJsonFeature<StreamFeatureProperties>) => void;
+  onSelectProperty?: (property: PropertyParcelProperties, lngLat: [number, number]) => void;
   onMapClickAction: (lngLat: [number, number]) => void;
   onOfflineBboxSelect: (bbox: BoundingBox) => void;
 }
 
 const EMPTY_FC: GeoJSON.FeatureCollection = {
+  type: 'FeatureCollection',
+  features: [],
+};
+
+const EMPTY_PARCELS: GeoJsonFeatureCollection<PropertyParcelProperties> = {
   type: 'FeatureCollection',
   features: [],
 };
@@ -222,6 +235,34 @@ function buildStreamColorExpression(
   ];
 }
 
+function buildParcelOutlineColorExpression(
+  theme: ThemeMode,
+): maplibregl.ExpressionSpecification {
+  const isDark = theme === 'dark';
+  return [
+    'match',
+    ['get', 'ownershipClass'],
+    'public_state',
+    isDark ? PROPERTY_PARCEL_COLORS.dnrParcel.darkStroke : PROPERTY_PARCEL_COLORS.dnrParcel.stroke,
+    isDark ? PROPERTY_PARCEL_COLORS.private.darkStroke : PROPERTY_PARCEL_COLORS.private.stroke,
+  ];
+}
+
+function buildPublicLandsFilterExpression(
+  vis: LayerVisibilityState,
+): maplibregl.ExpressionSpecification {
+  if (vis.publicLands && vis.commercialForest) {
+    return ['has', 'category'];
+  }
+  if (vis.publicLands && !vis.commercialForest) {
+    return ['!=', ['get', 'category'], 'commercial_forest'];
+  }
+  if (!vis.publicLands && vis.commercialForest) {
+    return ['==', ['get', 'category'], 'commercial_forest'];
+  }
+  return ['==', ['get', 'category'], '__none__'];
+}
+
 function createInitialStyle(initialBaseLayer: BaseLayerId): maplibregl.StyleSpecification {
   const sources: Record<string, maplibregl.SourceSpecification> = {};
   const layers: maplibregl.LayerSpecification[] = [];
@@ -262,12 +303,15 @@ export const TroutMap: React.FC<TroutMapProps> = ({
   theme,
   streams,
   publicLands,
+  parcels = EMPTY_PARCELS,
   boatingAccess,
   crossings,
   troutTrails,
   gauges,
   waypoints,
   selectedStreamId,
+  selectedPropertyId = null,
+  layerVisibility = DEFAULT_LAYER_VISIBILITY,
   filter,
   measurePoints,
   measureMode,
@@ -278,6 +322,7 @@ export const TroutMap: React.FC<TroutMapProps> = ({
   rightDrawerOpen = false,
   onViewportChange,
   onSelectStream,
+  onSelectProperty,
   onMapClickAction,
   onOfflineBboxSelect,
 }) => {
@@ -290,6 +335,7 @@ export const TroutMap: React.FC<TroutMapProps> = ({
   // Refs for stable access inside map event listeners
   const mapModeRef = useRef(mapMode);
   const themeRef = useRef(theme);
+  const layerVisibilityRef = useRef(layerVisibility);
   const measureModeRef = useRef(measureMode);
   const dropWaypointModeRef = useRef(dropWaypointMode);
   const offlineSelectModeRef = useRef(offlineSelectMode);
@@ -298,60 +344,28 @@ export const TroutMap: React.FC<TroutMapProps> = ({
 
   const onViewportChangeRef = useRef(onViewportChange);
   const onSelectStreamRef = useRef(onSelectStream);
+  const onSelectPropertyRef = useRef(onSelectProperty);
   const onMapClickActionRef = useRef(onMapClickAction);
   const onOfflineBboxSelectRef = useRef(onOfflineBboxSelect);
 
+  const streamsRef = useRef(streams);
+  const publicLandsRef = useRef(publicLands);
+  const parcelsRef = useRef(parcels);
+
   mapModeRef.current = mapMode;
   themeRef.current = theme;
+  layerVisibilityRef.current = layerVisibility;
   measureModeRef.current = measureMode;
   dropWaypointModeRef.current = dropWaypointMode;
   offlineSelectModeRef.current = offlineSelectMode;
   onViewportChangeRef.current = onViewportChange;
   onSelectStreamRef.current = onSelectStream;
+  onSelectPropertyRef.current = onSelectProperty;
   onMapClickActionRef.current = onMapClickAction;
   onOfflineBboxSelectRef.current = onOfflineBboxSelect;
-
-  const filteredStreams = useMemo<GeoJsonFeatureCollection<StreamFeatureProperties>>(() => {
-    const hasRegFilter = filter.regTypes.length > 0;
-    const hasDistFilter =
-      filter.maxDistanceMiles !== null && filter.userLocation !== null;
-
-    if (!hasRegFilter && !filter.blueRibbonOnly && !filter.publicAccessOnly && !hasDistFilter) {
-      return streams;
-    }
-
-    const features = streams.features.filter((feat) => {
-      const p = feat.properties;
-      if (hasRegFilter && !filter.regTypes.includes(p.regCode)) {
-        return false;
-      }
-      if (filter.blueRibbonOnly && !p.isBlueRibbon) {
-        return false;
-      }
-      if (filter.publicAccessOnly && !p.hasPublicAccess) {
-        return false;
-      }
-      if (hasDistFilter && filter.userLocation && filter.maxDistanceMiles !== null) {
-        const dist = distanceToStreamMiles(
-          filter.userLocation.lat,
-          filter.userLocation.lng,
-          feat,
-        );
-        if (dist > filter.maxDistanceMiles) {
-          return false;
-        }
-      }
-      return true;
-    });
-
-    return {
-      type: 'FeatureCollection',
-      features,
-    };
-  }, [streams, filter]);
-
-  const filteredStreamsRef = useRef(filteredStreams);
-  filteredStreamsRef.current = filteredStreams;
+  streamsRef.current = streams;
+  publicLandsRef.current = publicLands;
+  parcelsRef.current = parcels;
 
   // Reset pending offline two-click corner when exiting offlineSelectMode
   useEffect(() => {
@@ -380,6 +394,13 @@ export const TroutMap: React.FC<TroutMapProps> = ({
 
     mapRef.current = map;
 
+    if (typeof maplibregl.ScaleControl === 'function' && typeof map.addControl === 'function') {
+      map.addControl(
+        new maplibregl.ScaleControl({ maxWidth: 110, unit: 'imperial' }),
+        'bottom-left',
+      );
+    }
+
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
     const emitViewport = () => {
@@ -403,20 +424,25 @@ export const TroutMap: React.FC<TroutMapProps> = ({
     const initLayersAndViewport = () => {
       if (mapLoadedRef.current) return;
       mapLoadedRef.current = true;
+      const vis = layerVisibilityRef.current;
 
-      // 1. Public Lands (STRICT ZOOM-11 GUARDRAIL!)
+      // 1. Public Lands & Commercial Forest (STRICT ZOOM-11 GUARDRAIL!)
       map.addSource('public-lands', {
         type: 'geojson',
         data: EMPTY_FC,
       });
+
+      const showAnyPublic =
+        mapModeRef.current !== 'regulations' && (vis.publicLands || vis.commercialForest);
 
       map.addLayer({
         id: 'public-lands-fill',
         type: 'fill',
         source: 'public-lands',
         minzoom: GIS_GUARDRAILS.publicLandsMinZoom, // 11
+        filter: buildPublicLandsFilterExpression(vis),
         layout: {
-          visibility: mapModeRef.current === 'regulations' ? 'none' : 'visible',
+          visibility: showAnyPublic ? 'visible' : 'none',
         },
         paint: {
           'fill-color': [
@@ -426,8 +452,12 @@ export const TroutMap: React.FC<TroutMapProps> = ({
             PUBLIC_LAND_COLORS.state_forest.fill,
             'national_forest',
             PUBLIC_LAND_COLORS.national_forest.fill,
+            'federal_wildlife_park',
+            PUBLIC_LAND_COLORS.federal_wildlife_park.fill,
             'state_park_game',
             PUBLIC_LAND_COLORS.state_park_game.fill,
+            'commercial_forest',
+            PUBLIC_LAND_COLORS.commercial_forest.fill,
             'local_conservancy',
             PUBLIC_LAND_COLORS.local_conservancy.fill,
             PUBLIC_LAND_COLORS.state_forest.fill,
@@ -441,8 +471,9 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         type: 'line',
         source: 'public-lands',
         minzoom: GIS_GUARDRAILS.publicLandsMinZoom, // 11
+        filter: ['all', buildPublicLandsFilterExpression(vis), ['!=', ['get', 'category'], 'commercial_forest']],
         layout: {
-          visibility: mapModeRef.current === 'regulations' ? 'none' : 'visible',
+          visibility: showAnyPublic ? 'visible' : 'none',
         },
         paint: {
           'line-color': [
@@ -452,6 +483,8 @@ export const TroutMap: React.FC<TroutMapProps> = ({
             PUBLIC_LAND_COLORS.state_forest.stroke,
             'national_forest',
             PUBLIC_LAND_COLORS.national_forest.stroke,
+            'federal_wildlife_park',
+            PUBLIC_LAND_COLORS.federal_wildlife_park.stroke,
             'state_park_game',
             PUBLIC_LAND_COLORS.state_park_game.stroke,
             'local_conservancy',
@@ -463,10 +496,134 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         },
       });
 
-      // 2. Streams
+      // Distinct dashed amber outline for Commercial Forest (CFA — private timberland open to foot fishing)
+      map.addLayer({
+        id: 'public-lands-cfa-outline',
+        type: 'line',
+        source: 'public-lands',
+        minzoom: GIS_GUARDRAILS.commercialForestMinZoom, // 11
+        filter: ['==', ['get', 'category'], 'commercial_forest'],
+        layout: {
+          visibility:
+            mapModeRef.current !== 'regulations' && vis.commercialForest ? 'visible' : 'none',
+        },
+        paint: {
+          'line-color': PUBLIC_LAND_COLORS.commercial_forest.stroke,
+          'line-width': 1.6,
+          'line-dasharray': [3, 2],
+          'line-opacity': mapModeRef.current === 'access' ? 0.85 : 0.55,
+        },
+      });
+
+      map.addLayer({
+        id: 'public-lands-selected',
+        type: 'line',
+        source: 'public-lands',
+        minzoom: GIS_GUARDRAILS.publicLandsMinZoom,
+        filter: ['==', ['get', 'id'], ''],
+        paint: {
+          'line-color': '#f59e0b',
+          'line-width': 2.8,
+          'line-opacity': 1,
+        },
+      });
+
+      // 1.5. Property Parcels (Z=1.5 above public-lands, below streams-casing; STRICT Z13+ GATE!)
+      map.addSource('property-parcels', {
+        type: 'geojson',
+        data: EMPTY_FC,
+      });
+
+      map.addLayer({
+        id: 'property-parcels-fill',
+        type: 'fill',
+        source: 'property-parcels',
+        minzoom: GIS_GUARDRAILS.dnrParcelDetailMinZoom, // 13
+        layout: {
+          visibility: vis.privateParcels ? 'visible' : 'none',
+        },
+        paint: {
+          'fill-color': [
+            'match',
+            ['get', 'ownershipClass'],
+            'public_state',
+            PROPERTY_PARCEL_COLORS.dnrParcel.fill,
+            PROPERTY_PARCEL_COLORS.private.fill,
+          ],
+          'fill-opacity': 0.9,
+        },
+      });
+
+      map.addLayer({
+        id: 'property-parcels-outline',
+        type: 'line',
+        source: 'property-parcels',
+        minzoom: GIS_GUARDRAILS.dnrParcelDetailMinZoom, // 13
+        layout: {
+          visibility: vis.privateParcels ? 'visible' : 'none',
+        },
+        paint: {
+          'line-color': buildParcelOutlineColorExpression(themeRef.current),
+          'line-width': ['interpolate', ['linear'], ['zoom'], 13, 1.0, 15, 1.6],
+          'line-opacity': 0.85,
+        },
+      });
+
+      map.addLayer({
+        id: 'property-parcels-selected',
+        type: 'line',
+        source: 'property-parcels',
+        minzoom: GIS_GUARDRAILS.dnrParcelDetailMinZoom,
+        filter: ['==', ['get', 'id'], ''],
+        paint: {
+          'line-color': '#f59e0b',
+          'line-width': 2.5,
+          'line-opacity': 1,
+        },
+      });
+
+      map.addLayer({
+        id: 'property-parcels-labels',
+        type: 'symbol',
+        source: 'property-parcels',
+        minzoom: 14.5,
+        filter: ['all', ['has', 'ownerName'], ['!=', ['get', 'ownerName'], '']],
+        layout: {
+          visibility: vis.privateParcels ? 'visible' : 'none',
+          'text-font': ['Noto Sans Regular'],
+          'text-field': ['get', 'ownerName'],
+          'text-size': 10.5,
+          'text-max-width': 9,
+          'text-allow-overlap': false,
+        },
+        paint: {
+          'text-color': themeRef.current === 'dark' ? '#fecaca' : '#7f1d1d',
+          'text-halo-color': themeRef.current === 'dark' ? '#08120f' : '#ffffff',
+          'text-halo-width': 1.4,
+        },
+      });
+
+      // 2. Streams (Public Corridor Halo + Casing + Tiered Main + Selected + Labels + Hit)
       map.addSource('streams', {
         type: 'geojson',
         data: EMPTY_FC,
+      });
+
+      map.addLayer({
+        id: 'streams-public-halo',
+        type: 'line',
+        source: 'streams',
+        filter: ['==', ['get', 'hasPublicAccess'], true],
+        layout: {
+          visibility: mapModeRef.current === 'regulations' ? 'none' : 'visible',
+          'line-cap': 'round',
+          'line-join': 'round',
+        },
+        paint: {
+          'line-color': '#10b981',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 6, 4.5, 11, 8.5, 15, 13],
+          'line-opacity': mapModeRef.current === 'access' ? 0.34 : 0.2,
+        },
       });
 
       map.addLayer({
@@ -479,7 +636,41 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         },
         paint: {
           'line-color': themeRef.current === 'dark' ? '#08120f' : '#ffffff',
-          'line-width': ['interpolate', ['linear'], ['zoom'], 6, 3.2, 11, 5.5, 15, 8.5],
+          'line-width': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            6,
+            [
+              'match',
+              ['get', 'qualityTier'],
+              'blue_ribbon',
+              4.0,
+              'trout_trail',
+              3.5,
+              3.0,
+            ],
+            11,
+            [
+              'match',
+              ['get', 'qualityTier'],
+              'blue_ribbon',
+              6.6,
+              'trout_trail',
+              5.8,
+              5.2,
+            ],
+            15,
+            [
+              'match',
+              ['get', 'qualityTier'],
+              'blue_ribbon',
+              9.8,
+              'trout_trail',
+              8.8,
+              8.0,
+            ],
+          ],
           'line-opacity': 0.88,
         },
       });
@@ -494,7 +685,41 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         },
         paint: {
           'line-color': buildStreamColorExpression(mapModeRef.current, themeRef.current),
-          'line-width': ['interpolate', ['linear'], ['zoom'], 6, 1.8, 11, 3.2, 15, 5.2],
+          'line-width': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            6,
+            [
+              'match',
+              ['get', 'qualityTier'],
+              'blue_ribbon',
+              2.5,
+              'trout_trail',
+              2.1,
+              1.7,
+            ],
+            11,
+            [
+              'match',
+              ['get', 'qualityTier'],
+              'blue_ribbon',
+              4.2,
+              'trout_trail',
+              3.5,
+              2.9,
+            ],
+            15,
+            [
+              'match',
+              ['get', 'qualityTier'],
+              'blue_ribbon',
+              6.4,
+              'trout_trail',
+              5.5,
+              4.7,
+            ],
+          ],
           'line-opacity': 0.96,
         },
       });
@@ -510,8 +735,28 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         },
         paint: {
           'line-color': '#fbbf24',
-          'line-width': 5.5,
+          'line-width': 5.8,
           'line-opacity': 1,
+        },
+      });
+
+      map.addLayer({
+        id: 'streams-labels',
+        type: 'symbol',
+        source: 'streams',
+        minzoom: 10,
+        layout: {
+          'symbol-placement': 'line',
+          'text-font': ['Noto Sans Regular'],
+          'text-field': ['get', 'name'],
+          'text-size': ['interpolate', ['linear'], ['zoom'], 10, 10.5, 14, 12.5],
+          'text-max-angle': 30,
+          'symbol-spacing': 320,
+        },
+        paint: {
+          'text-color': themeRef.current === 'dark' ? '#f1f6f3' : '#0f2920',
+          'text-halo-color': themeRef.current === 'dark' ? '#08120f' : '#ffffff',
+          'text-halo-width': 1.6,
         },
       });
 
@@ -541,7 +786,8 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         type: 'circle',
         source: 'boating-access',
         layout: {
-          visibility: mapModeRef.current === 'regulations' ? 'none' : 'visible',
+          visibility:
+            mapModeRef.current !== 'regulations' && vis.boatingAccess ? 'visible' : 'none',
         },
         paint: {
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 3.5, 11, 5.5, 15, 7.5],
@@ -563,7 +809,8 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         source: 'crossings',
         minzoom: GIS_GUARDRAILS.crossingsMinZoom, // 10.5
         layout: {
-          visibility: mapModeRef.current === 'regulations' ? 'none' : 'visible',
+          visibility:
+            mapModeRef.current !== 'regulations' && vis.crossings ? 'visible' : 'none',
         },
         paint: {
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 10.5, 4, 15, 6.5],
@@ -592,7 +839,8 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         type: 'circle',
         source: 'trout-trails',
         layout: {
-          visibility: mapModeRef.current === 'guide' ? 'visible' : 'none',
+          visibility:
+            mapModeRef.current === 'guide' && vis.troutTrails ? 'visible' : 'none',
         },
         paint: {
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 4, 11, 6.5, 15, 8],
@@ -612,6 +860,9 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         id: 'usgs-gauges-circles',
         type: 'circle',
         source: 'usgs-gauges',
+        layout: {
+          visibility: vis.gauges ? 'visible' : 'none',
+        },
         paint: {
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 3.5, 11, 5.5, 15, 7],
           'circle-color': [
@@ -635,6 +886,9 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         id: 'waypoints-circles',
         type: 'circle',
         source: 'waypoints',
+        layout: {
+          visibility: vis.waypoints ? 'visible' : 'none',
+        },
         paint: {
           'circle-radius': 7,
           'circle-color': ['get', 'color'],
@@ -761,12 +1015,16 @@ export const TroutMap: React.FC<TroutMapProps> = ({
       }
 
       if (!mapLoadedRef.current || !map.getLayer('streams-hit')) return;
+      const hoverLayers = ['streams-hit', 'streams-main'];
+      if (map.getLayer('property-parcels-fill')) hoverLayers.push('property-parcels-fill');
+      if (map.getLayer('public-lands-fill')) hoverLayers.push('public-lands-fill');
+
       const hits = map.queryRenderedFeatures(
         [
-          [e.point.x - 8, e.point.y - 8],
-          [e.point.x + 8, e.point.y + 8],
+          [e.point.x - 6, e.point.y - 6],
+          [e.point.x + 6, e.point.y + 6],
         ],
-        { layers: ['streams-hit', 'streams-main'] },
+        { layers: hoverLayers },
       );
       map.getCanvas().style.cursor = hits.length > 0 ? 'pointer' : '';
     });
@@ -774,6 +1032,7 @@ export const TroutMap: React.FC<TroutMapProps> = ({
     map.on('click', (e) => {
       const clickLngLat: [number, number] = [e.lngLat.lng, e.lngLat.lat];
 
+      // Priority 1: Modal tools (Measure, Drop Waypoint, Offline Bbox)
       if (measureModeRef.current || dropWaypointModeRef.current) {
         onMapClickActionRef.current(clickLngLat);
         return;
@@ -809,8 +1068,9 @@ export const TroutMap: React.FC<TroutMapProps> = ({
 
       if (!mapLoadedRef.current || !map.getLayer('streams-hit')) return;
 
+      // Priority 2: Trout Streams (±12px tolerance)
       const tolerance = 12;
-      const hits = map.queryRenderedFeatures(
+      const streamHits = map.queryRenderedFeatures(
         [
           [e.point.x - tolerance, e.point.y - tolerance],
           [e.point.x + tolerance, e.point.y + tolerance],
@@ -818,54 +1078,135 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         { layers: ['streams-hit', 'streams-main'] },
       );
 
-      if (hits.length === 0) return;
+      if (streamHits.length > 0) {
+        const topHit = streamHits[0];
+        const hitProps = topHit.properties as Record<string, unknown> | undefined;
+        const hitId = hitProps?.id !== undefined ? String(hitProps.id) : '';
 
-      const topHit = hits[0];
-      const hitProps = topHit.properties as Record<string, unknown> | undefined;
-      const hitId = hitProps?.id !== undefined ? String(hitProps.id) : '';
+        const fullMatch = streamsRef.current.features.find(
+          (f) => f.properties.id === hitId || String(f.id ?? '') === hitId,
+        );
 
-      const fullMatch = filteredStreamsRef.current.features.find(
-        (f) => f.properties.id === hitId || String(f.id ?? '') === hitId,
-      );
+        if (fullMatch) {
+          onSelectStreamRef.current(fullMatch);
+          return;
+        }
 
-      if (fullMatch) {
-        onSelectStreamRef.current(fullMatch);
-        return;
+        if (hitProps) {
+          onSelectStreamRef.current({
+            type: 'Feature',
+            id: hitId || undefined,
+            properties: {
+              id: hitId || `stream-${Date.now()}`,
+              objectId: Number(hitProps.objectId ?? 0),
+              comId: hitProps.comId !== null && hitProps.comId !== undefined ? Number(hitProps.comId) : null,
+              name: String(hitProps.name ?? 'Michigan Trout Stream'),
+              watershed: String(hitProps.watershed ?? 'Michigan'),
+              huc8: String(hitProps.huc8 ?? ''),
+              reachCode: String(hitProps.reachCode ?? ''),
+              regCode: (hitProps.regCode as StreamFeatureProperties['regCode']) ?? 'Type 1',
+              baseStreamType: hitProps.baseStreamType ? String(hitProps.baseStreamType) : null,
+              regDescription: String(hitProps.regDescription ?? ''),
+              designated: Boolean(hitProps.designated ?? true),
+              qualityTier: (hitProps.qualityTier as StreamFeatureProperties['qualityTier']) ?? 'designated',
+              isBlueRibbon: Boolean(hitProps.isBlueRibbon),
+              isTroutTrail: Boolean(hitProps.isTroutTrail),
+              hasPublicAccess: Boolean(hitProps.hasPublicAccess),
+              gearRestrictionCode: hitProps.gearRestrictionCode ? String(hitProps.gearRestrictionCode) : null,
+              specialGearRule: hitProps.specialGearRule ? String(hitProps.specialGearRule) : null,
+              specialPossessionRule: hitProps.specialPossessionRule ? String(hitProps.specialPossessionRule) : null,
+              specialSizeRule: hitProps.specialSizeRule ? String(hitProps.specialSizeRule) : null,
+              specialReachLimits: hitProps.specialReachLimits ? String(hitProps.specialReachLimits) : null,
+              specialSeason: hitProps.specialSeason ? String(hitProps.specialSeason) : null,
+              blueRibbonLimits: hitProps.blueRibbonLimits ? String(hitProps.blueRibbonLimits) : null,
+              lengthKm: Number(hitProps.lengthKm ?? 0),
+              centerLat: Number(hitProps.centerLat ?? e.lngLat.lat),
+              centerLng: Number(hitProps.centerLng ?? e.lngLat.lng),
+            },
+            geometry: topHit.geometry as GeoJsonFeature<StreamFeatureProperties>['geometry'],
+          });
+          return;
+        }
       }
 
-      if (hitProps) {
-        onSelectStreamRef.current({
-          type: 'Feature',
-          id: hitId || undefined,
-          properties: {
-            id: hitId || `stream-${Date.now()}`,
-            objectId: Number(hitProps.objectId ?? 0),
-            comId: hitProps.comId !== null && hitProps.comId !== undefined ? Number(hitProps.comId) : null,
-            name: String(hitProps.name ?? 'Michigan Trout Stream'),
-            watershed: String(hitProps.watershed ?? 'Michigan'),
-            huc8: String(hitProps.huc8 ?? ''),
-            reachCode: String(hitProps.reachCode ?? ''),
-            regCode: (hitProps.regCode as StreamFeatureProperties['regCode']) ?? 'Type 1',
-            baseStreamType: hitProps.baseStreamType ? String(hitProps.baseStreamType) : null,
-            regDescription: String(hitProps.regDescription ?? ''),
-            designated: Boolean(hitProps.designated ?? true),
-            qualityTier: (hitProps.qualityTier as StreamFeatureProperties['qualityTier']) ?? 'designated',
-            isBlueRibbon: Boolean(hitProps.isBlueRibbon),
-            isTroutTrail: Boolean(hitProps.isTroutTrail),
-            hasPublicAccess: Boolean(hitProps.hasPublicAccess),
-            gearRestrictionCode: hitProps.gearRestrictionCode ? String(hitProps.gearRestrictionCode) : null,
-            specialGearRule: hitProps.specialGearRule ? String(hitProps.specialGearRule) : null,
-            specialPossessionRule: hitProps.specialPossessionRule ? String(hitProps.specialPossessionRule) : null,
-            specialSizeRule: hitProps.specialSizeRule ? String(hitProps.specialSizeRule) : null,
-            specialReachLimits: hitProps.specialReachLimits ? String(hitProps.specialReachLimits) : null,
-            specialSeason: hitProps.specialSeason ? String(hitProps.specialSeason) : null,
-            blueRibbonLimits: hitProps.blueRibbonLimits ? String(hitProps.blueRibbonLimits) : null,
-            lengthKm: Number(hitProps.lengthKm ?? 0),
-            centerLat: Number(hitProps.centerLat ?? e.lngLat.lat),
-            centerLng: Number(hitProps.centerLng ?? e.lngLat.lng),
-          },
-          geometry: topHit.geometry as GeoJsonFeature<StreamFeatureProperties>['geometry'],
+      if (!onSelectPropertyRef.current) return;
+
+      // Priority 3: Property Parcels (Z13+ when visible)
+      if (
+        layerVisibilityRef.current.privateParcels &&
+        map.getZoom() >= GIS_GUARDRAILS.dnrParcelDetailMinZoom &&
+        map.getLayer('property-parcels-fill')
+      ) {
+        const parcelHits = map.queryRenderedFeatures(e.point, {
+          layers: ['property-parcels-fill'],
         });
+        if (parcelHits.length > 0) {
+          const hitProps = parcelHits[0].properties as Record<string, unknown> | undefined;
+          const hitId = hitProps?.id !== undefined ? String(hitProps.id) : '';
+          const fullParcel = parcelsRef.current.features.find(
+            (f) => f.properties.id === hitId || String(f.id ?? '') === hitId,
+          );
+          if (fullParcel) {
+            onSelectPropertyRef.current(fullParcel.properties, clickLngLat);
+            return;
+          }
+          if (hitProps) {
+            onSelectPropertyRef.current(
+              {
+                id: hitId || `parcel-${Date.now()}`,
+                source: (hitProps.source as PropertyParcelProperties['source']) ?? 'county_gis',
+                ownershipClass:
+                  (hitProps.ownershipClass as PropertyParcelProperties['ownershipClass']) ??
+                  'private_or_county',
+                ownerName:
+                  typeof hitProps.ownerName === 'string' && hitProps.ownerName.trim().length > 0
+                    ? hitProps.ownerName
+                    : null,
+                ownerType: typeof hitProps.ownerType === 'string' ? hitProps.ownerType : null,
+                parcelId: typeof hitProps.parcelId === 'string' ? hitProps.parcelId : null,
+                county: typeof hitProps.county === 'string' ? hitProps.county : null,
+                address: typeof hitProps.address === 'string' ? hitProps.address : null,
+                propertyClass:
+                  typeof hitProps.propertyClass === 'string' ? hitProps.propertyClass : null,
+                acres:
+                  typeof hitProps.acres === 'number' && Number.isFinite(hitProps.acres)
+                    ? hitProps.acres
+                    : null,
+                plss: typeof hitProps.plss === 'string' ? hitProps.plss : null,
+                publicAccessNote: String(
+                  hitProps.publicAccessNote ??
+                    'County tax parcel — presumed private unless verified public.',
+                ),
+                sourceLabel: String(hitProps.sourceLabel ?? 'County GIS'),
+              },
+              clickLngLat,
+            );
+            return;
+          }
+        }
+      }
+
+      // Priority 4: Public Lands & Commercial Forest (Z11+ when visible)
+      if (
+        mapModeRef.current !== 'regulations' &&
+        (layerVisibilityRef.current.publicLands || layerVisibilityRef.current.commercialForest) &&
+        map.getZoom() >= GIS_GUARDRAILS.publicLandsMinZoom &&
+        map.getLayer('public-lands-fill')
+      ) {
+        const landHits = map.queryRenderedFeatures(e.point, {
+          layers: ['public-lands-fill'],
+        });
+        if (landHits.length > 0) {
+          const hitProps = landHits[0].properties as Record<string, unknown> | undefined;
+          const hitId = hitProps?.id !== undefined ? String(hitProps.id) : '';
+          const fullLand = publicLandsRef.current.features.find(
+            (f) => f.properties.id === hitId || String(f.id ?? '') === hitId,
+          );
+          if (fullLand) {
+            onSelectPropertyRef.current(buildPropertyFromPublicLand(fullLand), clickLngLat);
+            return;
+          }
+        }
       }
     });
 
@@ -895,7 +1236,7 @@ export const TroutMap: React.FC<TroutMapProps> = ({
     }
   }, [baseLayer, mapReady]);
 
-  // Switch mode styling & layer visibility dynamically
+  // Switch mode styling, layer visibility & Zoom Fade dynamically
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapLoadedRef.current) return;
@@ -904,9 +1245,28 @@ export const TroutMap: React.FC<TroutMapProps> = ({
       map.setPaintProperty('streams-main', 'line-color', buildStreamColorExpression(mapMode, theme));
     }
 
-    const landVisibility = mapMode === 'regulations' ? 'none' : 'visible';
+    if (map.getLayer('streams-public-halo')) {
+      map.setLayoutProperty(
+        'streams-public-halo',
+        'visibility',
+        mapMode === 'regulations' ? 'none' : 'visible',
+      );
+      map.setPaintProperty(
+        'streams-public-halo',
+        'line-opacity',
+        mapMode === 'access' ? 0.34 : 0.2,
+      );
+    }
+
+    const showAnyPublic =
+      mapMode !== 'regulations' &&
+      (layerVisibility.publicLands || layerVisibility.commercialForest);
+    const landVisibility = showAnyPublic ? 'visible' : 'none';
+    const landFilter = buildPublicLandsFilterExpression(layerVisibility);
+
     if (map.getLayer('public-lands-fill')) {
       map.setLayoutProperty('public-lands-fill', 'visibility', landVisibility);
+      map.setFilter('public-lands-fill', landFilter);
       map.setPaintProperty(
         'public-lands-fill',
         'fill-opacity',
@@ -915,31 +1275,123 @@ export const TroutMap: React.FC<TroutMapProps> = ({
     }
     if (map.getLayer('public-lands-outline')) {
       map.setLayoutProperty('public-lands-outline', 'visibility', landVisibility);
+      map.setFilter('public-lands-outline', [
+        'all',
+        landFilter,
+        ['!=', ['get', 'category'], 'commercial_forest'],
+      ]);
       map.setPaintProperty(
         'public-lands-outline',
         'line-opacity',
         mapMode === 'access' ? 0.75 : 0.4,
       );
     }
+    if (map.getLayer('public-lands-cfa-outline')) {
+      map.setLayoutProperty(
+        'public-lands-cfa-outline',
+        'visibility',
+        mapMode !== 'regulations' && layerVisibility.commercialForest ? 'visible' : 'none',
+      );
+      map.setPaintProperty(
+        'public-lands-cfa-outline',
+        'line-opacity',
+        mapMode === 'access' ? 0.85 : 0.55,
+      );
+    }
+    if (map.getLayer('public-lands-selected')) {
+      map.setLayoutProperty('public-lands-selected', 'visibility', landVisibility);
+    }
 
-    const accessVisibility = mapMode === 'regulations' ? 'none' : 'visible';
+    // Property parcels visibility
+    const parcelVis = layerVisibility.privateParcels ? 'visible' : 'none';
+    if (map.getLayer('property-parcels-fill')) {
+      map.setLayoutProperty('property-parcels-fill', 'visibility', parcelVis);
+    }
+    if (map.getLayer('property-parcels-outline')) {
+      map.setLayoutProperty('property-parcels-outline', 'visibility', parcelVis);
+    }
+    if (map.getLayer('property-parcels-selected')) {
+      map.setLayoutProperty('property-parcels-selected', 'visibility', parcelVis);
+    }
+    if (map.getLayer('property-parcels-labels')) {
+      map.setLayoutProperty('property-parcels-labels', 'visibility', parcelVis);
+    }
+
+    // Overlays & Zoom Fade
+    const accessModeAllowed = mapMode !== 'regulations';
     if (map.getLayer('boating-access-circles')) {
-      map.setLayoutProperty('boating-access-circles', 'visibility', accessVisibility);
+      map.setLayoutProperty(
+        'boating-access-circles',
+        'visibility',
+        accessModeAllowed && layerVisibility.boatingAccess ? 'visible' : 'none',
+      );
+      map.setPaintProperty(
+        'boating-access-circles',
+        'circle-opacity',
+        layerVisibility.zoomFade
+          ? ['interpolate', ['linear'], ['zoom'], 7, 0.2, 10, 0.95]
+          : 1,
+      );
+      map.setPaintProperty(
+        'boating-access-circles',
+        'circle-stroke-opacity',
+        layerVisibility.zoomFade
+          ? ['interpolate', ['linear'], ['zoom'], 7, 0.2, 10, 1]
+          : 1,
+      );
     }
     if (map.getLayer('crossings-circles')) {
-      map.setLayoutProperty('crossings-circles', 'visibility', accessVisibility);
+      map.setLayoutProperty(
+        'crossings-circles',
+        'visibility',
+        accessModeAllowed && layerVisibility.crossings ? 'visible' : 'none',
+      );
+      map.setPaintProperty(
+        'crossings-circles',
+        'circle-opacity',
+        layerVisibility.zoomFade
+          ? ['interpolate', ['linear'], ['zoom'], 10.5, 0.35, 12.2, 1]
+          : 1,
+      );
+      map.setPaintProperty(
+        'crossings-circles',
+        'circle-stroke-opacity',
+        layerVisibility.zoomFade
+          ? ['interpolate', ['linear'], ['zoom'], 10.5, 0.35, 12.2, 1]
+          : 1,
+      );
     }
-
     if (map.getLayer('trout-trails-circles')) {
       map.setLayoutProperty(
         'trout-trails-circles',
         'visibility',
-        mapMode === 'guide' ? 'visible' : 'none',
+        mapMode === 'guide' && layerVisibility.troutTrails ? 'visible' : 'none',
+      );
+      map.setPaintProperty(
+        'trout-trails-circles',
+        'circle-opacity',
+        layerVisibility.zoomFade
+          ? ['interpolate', ['linear'], ['zoom'], 6.5, 0.2, 9.5, 1]
+          : 1,
       );
     }
-  }, [mapMode, theme, mapReady]);
+    if (map.getLayer('usgs-gauges-circles')) {
+      map.setLayoutProperty(
+        'usgs-gauges-circles',
+        'visibility',
+        layerVisibility.gauges ? 'visible' : 'none',
+      );
+    }
+    if (map.getLayer('waypoints-circles')) {
+      map.setLayoutProperty(
+        'waypoints-circles',
+        'visibility',
+        layerVisibility.waypoints ? 'visible' : 'none',
+      );
+    }
+  }, [mapMode, theme, layerVisibility, mapReady]);
 
-  // Update casing contrast for Light/Dark theme
+  // Update casing, parcel outlines & label contrast for Light/Dark theme
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapLoadedRef.current) return;
@@ -950,6 +1402,37 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         theme === 'dark' ? '#08120f' : '#ffffff',
       );
     }
+    if (map.getLayer('streams-labels')) {
+      map.setPaintProperty(
+        'streams-labels',
+        'text-color',
+        theme === 'dark' ? '#f1f6f3' : '#0f2920',
+      );
+      map.setPaintProperty(
+        'streams-labels',
+        'text-halo-color',
+        theme === 'dark' ? '#08120f' : '#ffffff',
+      );
+    }
+    if (map.getLayer('property-parcels-outline')) {
+      map.setPaintProperty(
+        'property-parcels-outline',
+        'line-color',
+        buildParcelOutlineColorExpression(theme),
+      );
+    }
+    if (map.getLayer('property-parcels-labels')) {
+      map.setPaintProperty(
+        'property-parcels-labels',
+        'text-color',
+        theme === 'dark' ? '#fecaca' : '#7f1d1d',
+      );
+      map.setPaintProperty(
+        'property-parcels-labels',
+        'text-halo-color',
+        theme === 'dark' ? '#08120f' : '#ffffff',
+      );
+    }
   }, [theme, mapReady]);
 
   // Update GeoJSON sources
@@ -957,9 +1440,9 @@ export const TroutMap: React.FC<TroutMapProps> = ({
     const map = mapRef.current;
     if (!map || !mapLoadedRef.current) return;
     (map.getSource('streams') as maplibregl.GeoJSONSource | undefined)?.setData(
-      filteredStreams as unknown as GeoJSON.GeoJSON,
+      streams as unknown as GeoJSON.GeoJSON,
     );
-  }, [filteredStreams, mapReady]);
+  }, [streams, mapReady]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -968,6 +1451,14 @@ export const TroutMap: React.FC<TroutMapProps> = ({
       publicLands as unknown as GeoJSON.GeoJSON,
     );
   }, [publicLands, mapReady]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoadedRef.current) return;
+    (map.getSource('property-parcels') as maplibregl.GeoJSONSource | undefined)?.setData(
+      parcels as unknown as GeoJSON.GeoJSON,
+    );
+  }, [parcels, mapReady]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1058,6 +1549,18 @@ export const TroutMap: React.FC<TroutMapProps> = ({
     map.setFilter('streams-selected', ['==', ['get', 'id'], selectedStreamId || '']);
   }, [selectedStreamId, mapReady]);
 
+  // Highlight selected property parcel or public land
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoadedRef.current) return;
+    if (map.getLayer('property-parcels-selected')) {
+      map.setFilter('property-parcels-selected', ['==', ['get', 'id'], selectedPropertyId || '']);
+    }
+    if (map.getLayer('public-lands-selected')) {
+      map.setFilter('public-lands-selected', ['==', ['get', 'id'], selectedPropertyId || '']);
+    }
+  }, [selectedPropertyId, mapReady]);
+
   // Fly to target
   useEffect(() => {
     const map = mapRef.current;
@@ -1110,7 +1613,7 @@ export const TroutMap: React.FC<TroutMapProps> = ({
       {(dropWaypointMode || offlineSelectMode) && (
         <div
           id="map-interaction-hint"
-          className="field-panel-solid pointer-events-none fixed bottom-16 left-1/2 z-20 -translate-x-1/2 rounded-full px-3.5 py-1.5 text-xs font-bold"
+          className="field-panel-solid pointer-events-none fixed bottom-20 left-1/2 z-20 -translate-x-1/2 rounded-full px-3.5 py-1.5 text-xs font-bold sm:bottom-20"
           style={{ borderColor: 'var(--accent-amber)' }}
         >
           {dropWaypointMode
@@ -1119,15 +1622,14 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         </div>
       )}
 
-      {/* Bottom-Right Map Navigation Controls (shifts clear of open drawers) */}
+      {/* Bottom-Right Map Navigation Controls (shifts clear of BottomNavBar on mobile & right drawers on desktop) */}
       <div
         id="map-nav-controls"
         className={`fixed z-20 flex flex-col gap-1.5 transition-all ${
           rightDrawerOpen
-            ? 'top-[var(--header-drawer-top,11rem)] right-3 bottom-auto sm:top-auto sm:right-[452px] sm:bottom-3'
-            : 'right-3 bottom-3'
+            ? 'top-[var(--header-drawer-top,5.5rem)] right-3 bottom-auto sm:top-auto sm:right-[452px] sm:bottom-3'
+            : 'right-3 bottom-[72px] sm:bottom-3'
         }`}
-        style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
       >
         <div className="field-panel-solid flex flex-col overflow-hidden rounded-xl">
           <button

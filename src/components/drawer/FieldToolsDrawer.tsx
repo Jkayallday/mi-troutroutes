@@ -63,6 +63,7 @@ export interface FieldToolsDrawerProps {
   offlineSelectMode: boolean;
   onToggleOfflineSelectMode: () => void;
   offlineDraftBbox: BoundingBox | null;
+  offlineRegionNameSeed?: string | null;
   onSetOfflineDraftBbox: (bbox: BoundingBox | null) => void;
   onDownloadOfflineRegion: (
     name: string,
@@ -139,6 +140,7 @@ export const FieldToolsDrawer: React.FC<FieldToolsDrawerProps> = ({
   offlineSelectMode,
   onToggleOfflineSelectMode,
   offlineDraftBbox,
+  offlineRegionNameSeed,
   onSetOfflineDraftBbox,
   onDownloadOfflineRegion,
   onDeleteOfflineRegion,
@@ -181,6 +183,12 @@ export const FieldToolsDrawer: React.FC<FieldToolsDrawerProps> = ({
       if (waypointDraftSeed.title) setWpTitle(waypointDraftSeed.title);
     }
   }, [waypointDraftSeed]);
+
+  useEffect(() => {
+    if (offlineRegionNameSeed && offlineRegionNameSeed.trim().length > 0) {
+      setRegionName(offlineRegionNameSeed.trim());
+    }
+  }, [offlineRegionNameSeed]);
 
   const effectiveDraftBbox = offlineDraftBbox ?? currentBbox;
 

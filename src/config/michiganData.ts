@@ -1,6 +1,7 @@
 import type {
   BaseLayerId,
   BoundingBox,
+  LayerVisibilityState,
   PublicLandCategory,
   RegulationCode,
   RegulationRuleDefinition,
@@ -26,6 +27,9 @@ export const MICHIGAN_STATE_BBOX: BoundingBox = [-90.55, 41.65, -82.10, 48.35];
 export const GIS_GUARDRAILS = {
   bboxDebounceMs: 300,
   publicLandsMinZoom: 11,
+  commercialForestMinZoom: 11,
+  dnrParcelDetailMinZoom: 13,
+  countyParcelsMinZoom: 13.5,
   crossingsMinZoom: 10.5,
   fullStreamDetailZoom: 11,
   midStreamDetailZoom: 8.5,
@@ -53,8 +57,18 @@ export const MICHIGAN_ENDPOINTS = {
     'https://services3.arcgis.com/Jdnp1TjADvSDxMAX/ArcGIS/rest/services/Great_Lakes_Stream_Crossing_Inventory_Viewer/FeatureServer/0',
   publicConservationLands:
     'https://gisagoegle.state.mi.us/arcgis/rest/services/EGLE/MiEnviro/FeatureServer/16',
+  /** True USFS surface ownership parcels (excludes private inholdings inside proclamation boundaries). */
   usfsNationalForests:
-    'https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_ForestSystemBoundaries_01/MapServer/0',
+    'https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_SurfaceOwnership_01/MapServer/0',
+  /** Michigan DNR Commercial Forest Act (CFA) parcels — privately owned timberland open to public foot access. */
+  commercialForestParcels:
+    'https://services3.arcgis.com/Jdnp1TjADvSDxMAX/ArcGIS/rest/services/CommercialForestParcels_View/FeatureServer/0',
+  /** Michigan DNR LOTS surface ownership parcels (MUST filter CurrentRights IN ('Surface', 'Surface and Mineral')). */
+  dnrLotsSurfaceParcels:
+    'https://services3.arcgis.com/Jdnp1TjADvSDxMAX/ArcGIS/rest/services/DNRLOTSParcelsOPENDATA/FeatureServer/4',
+  /** USGS PAD-US 4.1 Fee Managers (FWS / NPS / BLM federal wildlife & park lands). */
+  padUsFeeManagers:
+    'https://services.arcgis.com/v01gqwM5QqNysAAi/arcgis/rest/services/Fee_Managers_PADUS/FeatureServer/0',
   huc8Watersheds:
     'https://gisagoegle.state.mi.us/arcgis/rest/services/EGLE/MiEnviro/FeatureServer/47',
   usgsInstantaneousValues: 'https://waterservices.usgs.gov/nwis/iv/',
@@ -65,6 +79,112 @@ export const MICHIGAN_ENDPOINTS = {
   /** Resolved against Vite's `base` so the bundle loads under GitHub Pages subpaths too. */
   fallbackBundleUrl: `${import.meta.env.BASE_URL || '/'}data/fallback-mi-watersheds.json`,
 } as const;
+
+export interface CountyParcelFieldMap {
+  id?: string;
+  parcelId?: string;
+  ownerName?: string;
+  ownerName2?: string;
+  address?: string;
+  city?: string;
+  county?: string;
+  propertyClass?: string;
+  acres?: string;
+}
+
+export interface CountyParcelEndpointConfig {
+  county: string;
+  bbox: BoundingBox;
+  url: string;
+  outFields: string;
+  fieldMap: CountyParcelFieldMap;
+  hasOwnerName: boolean;
+  sourceLabel: string;
+}
+
+/**
+ * Live-verified, zero-API-key, CORS-enabled Michigan county parcel endpoints.
+ * Queried non-blockingly at zoom >= 13.5 only when the viewport intersects the county bbox.
+ */
+export const COUNTY_PARCEL_ENDPOINTS: readonly CountyParcelEndpointConfig[] = [
+  {
+    county: 'Kent',
+    bbox: [-85.82, 42.76, -85.31, 43.30],
+    url: 'https://gis.kentcountymi.gov/agisprod/rest/services/ParcelsPublicView/FeatureServer/0',
+    outFields:
+      'OBJECTID,PNUM,PROPERTYADDRESS,PROPADDRESSCITY,PROPERTYCLASS,GOVERNMENTALUNIT,ACREAGE',
+    fieldMap: {
+      id: 'OBJECTID',
+      parcelId: 'PNUM',
+      address: 'PROPERTYADDRESS',
+      city: 'PROPADDRESSCITY',
+      propertyClass: 'PROPERTYCLASS',
+      acres: 'ACREAGE',
+    },
+    hasOwnerName: false,
+    sourceLabel: 'Kent County GIS',
+  },
+  {
+    county: 'Ottawa',
+    bbox: [-86.27, 42.76, -85.78, 43.21],
+    url: 'https://gis.miottawa.org/arcgis/rest/services/HostedServices/ParcelsPublic/MapServer/0',
+    outFields: 'FinalPIN,OwnerName,PropertyAddress,PropertyCity',
+    fieldMap: {
+      parcelId: 'FinalPIN',
+      ownerName: 'OwnerName',
+      address: 'PropertyAddress',
+      city: 'PropertyCity',
+    },
+    hasOwnerName: true,
+    sourceLabel: 'Ottawa County GIS',
+  },
+  {
+    county: 'Emmet',
+    bbox: [-85.15, 45.28, -84.72, 45.80],
+    url: 'https://gis.emmetcounty.org/arcgis/rest/services/ParcelOverlay/MapServer/4',
+    outFields: 'OWNER1,OWNER2,PAR_ADDR,PROP_CLASS,ACREAGE',
+    fieldMap: {
+      ownerName: 'OWNER1',
+      ownerName2: 'OWNER2',
+      address: 'PAR_ADDR',
+      propertyClass: 'PROP_CLASS',
+      acres: 'ACREAGE',
+    },
+    hasOwnerName: true,
+    sourceLabel: 'Emmet County GIS',
+  },
+  {
+    county: 'Antrim',
+    bbox: [-85.43, 44.85, -84.84, 45.22],
+    url: 'https://services6.arcgis.com/ZcCP0G3kEnUDVego/arcgis/rest/services/AllParcels_shp/FeatureServer/0',
+    outFields: 'PARCEL_NO,OWNER_NAME,OWNER_NAM2,P_ADDRESS,CLASS,SHAPE_ACRE',
+    fieldMap: {
+      parcelId: 'PARCEL_NO',
+      ownerName: 'OWNER_NAME',
+      ownerName2: 'OWNER_NAM2',
+      address: 'P_ADDRESS',
+      propertyClass: 'CLASS',
+      acres: 'SHAPE_ACRE',
+    },
+    hasOwnerName: true,
+    sourceLabel: 'Antrim County GIS',
+  },
+  {
+    county: 'Marquette',
+    bbox: [-88.13, 45.97, -87.10, 46.94],
+    url: 'https://services9.arcgis.com/6EuFgO4fLTqfNOhu/ArcGIS/rest/services/MarquetteParcelData/FeatureServer/2',
+    outFields: 'FID,address,city,county,UseClass',
+    fieldMap: {
+      id: 'FID',
+      address: 'address',
+      city: 'city',
+      county: 'county',
+      propertyClass: 'UseClass',
+    },
+    hasOwnerName: false,
+    sourceLabel: 'Marquette County GIS',
+  },
+] as const;
 
 export const MAPTILER_KEY = (import.meta.env.VITE_MAPTILER_KEY || '').trim();
 
@@ -351,12 +471,26 @@ export const PUBLIC_LAND_COLORS: Record<
     darkFill: '#10b981',
     darkStroke: '#6ee7b7',
   },
+  federal_wildlife_park: {
+    label: 'Federal Wildlife / Park (USFWS / NPS / BLM)',
+    fill: '#0f766e',
+    stroke: '#134e4a',
+    darkFill: '#14b8a6',
+    darkStroke: '#5eead4',
+  },
   state_park_game: {
     label: 'State Park / Game Area',
     fill: '#65a30d',
     stroke: '#3f6212',
     darkFill: '#84cc16',
     darkStroke: '#bef264',
+  },
+  commercial_forest: {
+    label: 'Commercial Forest (CFA — Foot Access)',
+    fill: '#b45309',
+    stroke: '#92400e',
+    darkFill: '#d97706',
+    darkStroke: '#fcd34d',
   },
   local_conservancy: {
     label: 'Local / Conservancy Land',
@@ -365,6 +499,42 @@ export const PUBLIC_LAND_COLORS: Record<
     darkFill: '#14b8a6',
     darkStroke: '#5eead4',
   },
+};
+
+export const PROPERTY_PARCEL_COLORS = {
+  private: {
+    stroke: '#dc2626',
+    darkStroke: '#f87171',
+    fill: 'rgba(220, 38, 38, 0.04)',
+    darkFill: 'rgba(248, 113, 113, 0.06)',
+    label: 'Private / County Tax Parcel',
+  },
+  dnrParcel: {
+    stroke: '#15803d',
+    darkStroke: '#34d399',
+    fill: 'rgba(21, 128, 61, 0.12)',
+    darkFill: 'rgba(52, 211, 153, 0.16)',
+    label: 'MI DNR Surface Parcel (LOTS)',
+  },
+  selected: {
+    stroke: '#f59e0b',
+    darkStroke: '#fbbf24',
+    fill: 'rgba(245, 158, 11, 0.18)',
+    darkFill: 'rgba(251, 191, 36, 0.22)',
+    label: 'Selected Parcel',
+  },
+} as const;
+
+export const DEFAULT_LAYER_VISIBILITY: LayerVisibilityState = {
+  publicLands: true,
+  commercialForest: true,
+  privateParcels: true,
+  gauges: true,
+  boatingAccess: true,
+  crossings: true,
+  troutTrails: true,
+  waypoints: true,
+  zoomFade: true,
 };
 
 export const WAYPOINT_CATEGORY_META: Record<

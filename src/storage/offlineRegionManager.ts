@@ -5,6 +5,7 @@ import type {
   GeoJsonFeature,
   GeoJsonGeometry,
   OfflineRegionRecord,
+  PropertyParcelProperties,
   PublicLandProperties,
   StreamCrossingProperties,
   StreamFeatureProperties,
@@ -18,6 +19,7 @@ import {
   type CachedCrossingRow,
   type CachedGaugeRow,
   type CachedGaugeTrendRow,
+  type CachedParcelRecord,
   type CachedPublicLandRow,
   type CachedStreamRow,
   type CachedTroutTrailRow,
@@ -48,6 +50,7 @@ export interface CacheViewportDataInput {
   boatingAccess?: GeoJsonFeature<BoatingAccessProperties>[];
   crossings?: GeoJsonFeature<StreamCrossingProperties>[];
   troutTrails?: GeoJsonFeature<TroutTrailPointProperties>[];
+  parcels?: GeoJsonFeature<PropertyParcelProperties>[];
   gauges?: UsgsGaugeReading[];
   gaugeTrend?: UsgsGaugeTrend | null;
   gaugeTrends?: UsgsGaugeTrend[];
@@ -59,6 +62,7 @@ export interface CachedViewportDataResult {
   boatingAccess: GeoJsonFeature<BoatingAccessProperties>[];
   crossings: GeoJsonFeature<StreamCrossingProperties>[];
   troutTrails: GeoJsonFeature<TroutTrailPointProperties>[];
+  parcels: GeoJsonFeature<PropertyParcelProperties>[];
   gauges: UsgsGaugeReading[];
 }
 
@@ -74,6 +78,7 @@ export interface DownloadOfflineRegionParams {
   boatingAccess: GeoJsonFeature<BoatingAccessProperties>[];
   crossings: GeoJsonFeature<StreamCrossingProperties>[];
   troutTrails: GeoJsonFeature<TroutTrailPointProperties>[];
+  parcels?: GeoJsonFeature<PropertyParcelProperties>[];
   gauges: UsgsGaugeReading[];
   gaugeTrends?: UsgsGaugeTrend[];
   onProgress?: (done: number, total: number) => void;
@@ -357,6 +362,16 @@ export async function cacheViewportData(input: CacheViewportDataInput): Promise<
     };
   });
 
+  const parcelRows: CachedParcelRecord[] = (input.parcels ?? []).map((feature, idx) => {
+    const bounds = computeGeometryBounds(feature.geometry);
+    return {
+      id: resolveFeatureId(feature.properties.id, feature.id, 'parcel', idx),
+      ...bounds,
+      cachedAt: now,
+      feature,
+    };
+  });
+
   const gaugeRows: CachedGaugeRow[] = (input.gauges ?? []).map((reading) => ({
     siteCode: reading.siteCode,
     reading,
@@ -383,6 +398,7 @@ export async function cacheViewportData(input: CacheViewportDataInput): Promise<
       db.cachedBoatingAccess,
       db.cachedCrossings,
       db.cachedTroutTrails,
+      db.cachedParcels,
       db.cachedGauges,
       db.cachedGaugeTrends,
     ],
@@ -392,6 +408,7 @@ export async function cacheViewportData(input: CacheViewportDataInput): Promise<
       if (boatingRows.length > 0) await db.cachedBoatingAccess.bulkPut(boatingRows);
       if (crossingRows.length > 0) await db.cachedCrossings.bulkPut(crossingRows);
       if (troutTrailRows.length > 0) await db.cachedTroutTrails.bulkPut(troutTrailRows);
+      if (parcelRows.length > 0) await db.cachedParcels.bulkPut(parcelRows);
       if (gaugeRows.length > 0) await db.cachedGauges.bulkPut(gaugeRows);
       if (trendRows.length > 0) await db.cachedGaugeTrends.bulkPut(trendRows);
     },
@@ -404,15 +421,23 @@ export async function loadCachedViewportData(
 ): Promise<CachedViewportDataResult> {
   const normalized = normalizeBbox(bbox);
 
-  const [streamRows, publicLandRows, boatingRows, crossingRows, trailRows, gaugeRows] =
-    await Promise.all([
-      db.cachedStreams.where('maxLng').aboveOrEqual(normalized[0]).toArray(),
-      db.cachedPublicLands.where('maxLng').aboveOrEqual(normalized[0]).toArray(),
-      db.cachedBoatingAccess.where('maxLng').aboveOrEqual(normalized[0]).toArray(),
-      db.cachedCrossings.where('maxLng').aboveOrEqual(normalized[0]).toArray(),
-      db.cachedTroutTrails.where('maxLng').aboveOrEqual(normalized[0]).toArray(),
-      db.cachedGauges.toArray(),
-    ]);
+  const [
+    streamRows,
+    publicLandRows,
+    boatingRows,
+    crossingRows,
+    trailRows,
+    parcelRows,
+    gaugeRows,
+  ] = await Promise.all([
+    db.cachedStreams.where('maxLng').aboveOrEqual(normalized[0]).toArray(),
+    db.cachedPublicLands.where('maxLng').aboveOrEqual(normalized[0]).toArray(),
+    db.cachedBoatingAccess.where('maxLng').aboveOrEqual(normalized[0]).toArray(),
+    db.cachedCrossings.where('maxLng').aboveOrEqual(normalized[0]).toArray(),
+    db.cachedTroutTrails.where('maxLng').aboveOrEqual(normalized[0]).toArray(),
+    db.cachedParcels.where('maxLng').aboveOrEqual(normalized[0]).toArray(),
+    db.cachedGauges.toArray(),
+  ]);
 
   const streams = streamRows
     .filter((row) => intersectsBbox(row, normalized))
@@ -431,6 +456,10 @@ export async function loadCachedViewportData(
     .map((row) => row.feature);
 
   const troutTrails = trailRows
+    .filter((row) => intersectsBbox(row, normalized))
+    .map((row) => row.feature);
+
+  const parcels = parcelRows
     .filter((row) => intersectsBbox(row, normalized))
     .map((row) => row.feature);
 
@@ -454,6 +483,7 @@ export async function loadCachedViewportData(
     boatingAccess,
     crossings,
     troutTrails,
+    parcels,
     gauges,
   };
 }
@@ -559,6 +589,7 @@ export async function downloadOfflineRegion(
     boatingAccess: params.boatingAccess,
     crossings: params.crossings,
     troutTrails: params.troutTrails,
+    parcels: params.parcels,
     gauges: params.gauges,
     gaugeTrends: params.gaugeTrends,
   });

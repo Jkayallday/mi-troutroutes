@@ -18,8 +18,17 @@ export type StreamQualityTier = 'blue_ribbon' | 'trout_trail' | 'designated';
 export type PublicLandCategory =
   | 'state_forest'
   | 'national_forest'
+  | 'federal_wildlife_park'
   | 'state_park_game'
+  | 'commercial_forest'
   | 'local_conservancy';
+
+export type PropertyOwnershipClass =
+  | 'public_state'
+  | 'public_federal'
+  | 'cfa_public_foot_access'
+  | 'public_local_conservancy'
+  | 'private_or_county';
 
 export type BoundingBox = [west: number, south: number, east: number, north: number];
 
@@ -101,6 +110,49 @@ export interface PublicLandProperties {
   acres: number | null;
   centerLat: number;
   centerLng: number;
+  ownerName?: string | null;
+  parcelId?: string | null;
+  county?: string | null;
+  plss?: string | null;
+  publicAccessNote?: string | null;
+  sourceLabel?: string | null;
+}
+
+export interface PropertyParcelProperties {
+  id: string;
+  source: 'dnr_lots' | 'commercial_forest' | 'county_gis' | 'public_land';
+  ownershipClass: PropertyOwnershipClass;
+  ownerName: string | null;
+  ownerType: string | null;
+  parcelId: string | null;
+  county: string | null;
+  address: string | null;
+  propertyClass: string | null;
+  acres: number | null;
+  plss: string | null;
+  publicAccessNote: string;
+  sourceLabel: string;
+}
+
+export interface ParcelViewportResult {
+  parcels: GeoJsonFeatureCollection<PropertyParcelProperties>;
+  skippedBelowMinZoom: boolean;
+  activeCountySources: string[];
+  countyCoverageAvailable: boolean;
+  isFallback: boolean;
+  fromCache: boolean;
+}
+
+export interface LayerVisibilityState {
+  publicLands: boolean;
+  commercialForest: boolean;
+  privateParcels: boolean;
+  gauges: boolean;
+  boatingAccess: boolean;
+  crossings: boolean;
+  troutTrails: boolean;
+  waypoints: boolean;
+  zoomFade: boolean;
 }
 
 export interface BoatingAccessProperties {
@@ -223,6 +275,7 @@ export interface FallbackWatershedBundle {
   sourceNote: string;
   streams: GeoJsonFeatureCollection<StreamFeatureProperties>;
   publicLands: GeoJsonFeatureCollection<PublicLandProperties>;
+  commercialForest?: GeoJsonFeatureCollection<PublicLandProperties>;
   boatingAccess: GeoJsonFeatureCollection<BoatingAccessProperties>;
   crossings: GeoJsonFeatureCollection<StreamCrossingProperties>;
   troutTrails: GeoJsonFeatureCollection<TroutTrailPointProperties>;

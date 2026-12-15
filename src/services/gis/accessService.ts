@@ -47,12 +47,42 @@ interface EglePublicLandRawProps {
   Acres?: number | null;
 }
 
-interface UsfsForestRawProps {
+interface UsfsSurfaceOwnershipRawProps {
   objectid?: number;
+  ownerclassification?: string | null;
+  nfslandunitname?: string | null;
   forestname?: string | null;
   region?: string | null;
-  forestnumber?: string | null;
   gis_acres?: number | null;
+  casename?: string | null;
+}
+
+interface PadUsFeeManagerRawProps {
+  OBJECTID?: number;
+  Own_Type?: string | null;
+  Own_Name?: string | null;
+  Mang_Name?: string | null;
+  Des_Tp?: string | null;
+  Unit_Nm?: string | null;
+  State_Nm?: string | null;
+  GIS_Acres?: number | null;
+}
+
+interface CommercialForestRawProps {
+  ObjectId?: number;
+  OBJECTID?: number;
+  parid?: string | number | null;
+  FullLegalName?: string | null;
+  OwnerTypeText?: string | null;
+  ParcelStatusText?: string | null;
+  CountyName?: string | null;
+  TownName?: string | null;
+  Town?: string | number | null;
+  Range_?: string | number | null;
+  Section?: string | number | null;
+  Acres?: number | null;
+  GISAcres?: number | null;
+  TaxPin?: string | null;
 }
 
 interface BoatingAccessRawProps {
@@ -219,6 +249,7 @@ function normalizeEglePublicLands(
     const objectId = props.OBJECTID ?? features.length + 1;
     const siteName = cleanStr(props.SiteName) || 'Public Conservation Land';
     const managementDescription = cleanStr(props.ManagementDescription);
+    const manager = cleanStr(props.Manager) || ownership || 'Public';
     const { centerLat, centerLng } = featureCenterAndBbox(feat.geometry);
     const id = `land-${objectId}`;
 
@@ -235,7 +266,8 @@ function normalizeEglePublicLands(
           siteName
         ),
         ownership: ownership || 'Public',
-        manager: cleanStr(props.Manager) || ownership || 'Public',
+        manager,
+        ownerName: manager,
         managementDescription,
         publicAccess: publicAccess || 'Unknown',
         acres:
@@ -244,6 +276,9 @@ function normalizeEglePublicLands(
             : null,
         centerLat: Math.round(centerLat * 10000) / 10000,
         centerLng: Math.round(centerLng * 10000) / 10000,
+        publicAccessNote:
+          'Public conservation land — open to public fishing access unless posted.',
+        sourceLabel: 'MI EGLE Conservation Lands',
       },
     });
   }
@@ -252,14 +287,23 @@ function normalizeEglePublicLands(
 }
 
 function normalizeUsfsForests(
-  raw: GeoJsonFeatureCollection<UsfsForestRawProps>
+  raw: GeoJsonFeatureCollection<UsfsSurfaceOwnershipRawProps>
 ): GeoJsonFeature<PublicLandProperties>[] {
   const features: GeoJsonFeature<PublicLandProperties>[] = [];
 
   for (const feat of raw.features) {
     const props = feat.properties;
+    const ownerClass = cleanStr(props.ownerclassification);
+    if (ownerClass && ownerClass.toUpperCase() !== 'USDA FOREST SERVICE') {
+      continue;
+    }
+
     const objectId = props.objectid ?? features.length + 1;
-    const siteName = cleanStr(props.forestname) || 'National Forest';
+    const siteName =
+      cleanStr(props.nfslandunitname) ||
+      cleanStr(props.forestname) ||
+      cleanStr(props.casename) ||
+      'National Forest';
     const { centerLat, centerLng } = featureCenterAndBbox(feat.geometry);
     const id = `usfs-${objectId}`;
 
@@ -273,7 +317,8 @@ function normalizeUsfsForests(
         category: 'national_forest',
         ownership: 'Federal',
         manager: 'USDA Forest Service',
-        managementDescription: 'National Forest Boundary',
+        ownerName: 'USDA Forest Service',
+        managementDescription: 'National Forest Surface Ownership',
         publicAccess: 'Open',
         acres:
           typeof props.gis_acres === 'number' &&
@@ -282,6 +327,140 @@ function normalizeUsfsForests(
             : null,
         centerLat: Math.round(centerLat * 10000) / 10000,
         centerLng: Math.round(centerLng * 10000) / 10000,
+        publicAccessNote:
+          'USDA Forest Service surface ownership — open to public fishing access unless posted.',
+        sourceLabel: 'USFS EDW Surface Ownership',
+      },
+    });
+  }
+
+  return features;
+}
+
+const PAD_US_AGENCY_NAMES: Record<string, string> = {
+  FWS: 'U.S. Fish & Wildlife Service',
+  NPS: 'National Park Service',
+  BLM: 'Bureau of Land Management',
+};
+
+function normalizePadUsLands(
+  raw: GeoJsonFeatureCollection<PadUsFeeManagerRawProps>
+): GeoJsonFeature<PublicLandProperties>[] {
+  const features: GeoJsonFeature<PublicLandProperties>[] = [];
+
+  for (const feat of raw.features) {
+    const props = feat.properties;
+    const ownName = cleanStr(props.Own_Name).toUpperCase();
+    const mangName = cleanStr(props.Mang_Name).toUpperCase();
+    const desTp = cleanStr(props.Des_Tp).toUpperCase();
+
+    // Strictly exclude DOD/military restricted areas.
+    if (mangName === 'DOD' || desTp === 'MIL' || ownName === 'DOD') {
+      continue;
+    }
+
+    const objectId = props.OBJECTID ?? features.length + 1;
+    const agencyLabel = PAD_US_AGENCY_NAMES[ownName] || cleanStr(props.Mang_Name) || 'Federal Agency';
+    const siteName = cleanStr(props.Unit_Nm) || agencyLabel;
+    const { centerLat, centerLng } = featureCenterAndBbox(feat.geometry);
+    const id = `padus-${objectId}`;
+
+    features.push({
+      type: 'Feature',
+      id,
+      geometry: feat.geometry,
+      properties: {
+        id,
+        siteName,
+        category: 'federal_wildlife_park',
+        ownership: 'Federal',
+        manager: agencyLabel,
+        ownerName: agencyLabel,
+        managementDescription: cleanStr(props.Des_Tp) || 'Federal Wildlife / Park Land',
+        publicAccess: 'Open',
+        acres:
+          typeof props.GIS_Acres === 'number' && Number.isFinite(props.GIS_Acres)
+            ? props.GIS_Acres
+            : null,
+        centerLat: Math.round(centerLat * 10000) / 10000,
+        centerLng: Math.round(centerLng * 10000) / 10000,
+        publicAccessNote:
+          'Federal wildlife refuge / park land — check site-specific fishing regulations and posted boundaries.',
+        sourceLabel: 'USGS PAD-US 4.1',
+      },
+    });
+  }
+
+  return features;
+}
+
+function formatPlss(
+  town: string | number | null | undefined,
+  range: string | number | null | undefined,
+  section: string | number | null | undefined
+): string | null {
+  const t = town != null ? String(town).trim() : '';
+  const r = range != null ? String(range).trim() : '';
+  const s = section != null ? String(section).trim() : '';
+  const parts: string[] = [];
+  if (t) parts.push(t.toUpperCase().startsWith('T') ? t : `T${t}`);
+  if (r) parts.push(r.toUpperCase().startsWith('R') ? r : `R${r}`);
+  if (s) parts.push(`Sec ${s}`);
+  return parts.length > 0 ? parts.join(' ') : null;
+}
+
+function normalizeCommercialForestLands(
+  raw: GeoJsonFeatureCollection<CommercialForestRawProps>
+): GeoJsonFeature<PublicLandProperties>[] {
+  const features: GeoJsonFeature<PublicLandProperties>[] = [];
+
+  for (const feat of raw.features) {
+    const props = feat.properties;
+    const status = cleanStr(props.ParcelStatusText);
+    if (status && status.toLowerCase() !== 'active') {
+      continue;
+    }
+
+    const objectId = props.ObjectId ?? props.OBJECTID ?? features.length + 1;
+    const ownerName = cleanStr(props.FullLegalName) || null;
+    const ownerType = cleanStr(props.OwnerTypeText);
+    const county = cleanStr(props.CountyName) || null;
+    const taxPin = cleanStr(props.TaxPin);
+    const parId = props.parid != null ? String(props.parid).trim() : '';
+    const parcelId = taxPin || parId || null;
+    const plss = formatPlss(props.Town, props.Range_, props.Section);
+    const acresRaw = props.Acres ?? props.GISAcres ?? null;
+    const acres =
+      typeof acresRaw === 'number' && Number.isFinite(acresRaw)
+        ? Math.round(acresRaw * 100) / 100
+        : null;
+    const { centerLat, centerLng } = featureCenterAndBbox(feat.geometry);
+    const id = `cfa-${objectId}`;
+
+    features.push({
+      type: 'Feature',
+      id,
+      geometry: feat.geometry,
+      properties: {
+        id,
+        siteName: ownerName
+          ? `Commercial Forest — ${ownerName}`
+          : 'Michigan Commercial Forest (CFA)',
+        category: 'commercial_forest',
+        ownership: ownerType || 'Private (Commercial Forest Act)',
+        manager: ownerName || 'MI DNR Commercial Forest Program',
+        ownerName,
+        managementDescription: ownerType || 'Commercial Forest Act Timberland',
+        publicAccess: 'Open (Foot Access)',
+        acres,
+        parcelId,
+        county,
+        plss,
+        centerLat: Math.round(centerLat * 10000) / 10000,
+        centerLng: Math.round(centerLng * 10000) / 10000,
+        publicAccessNote:
+          'Commercial Forest (CFA): Privately owned timberland open to public foot fishing & hunting; no motorized vehicles.',
+        sourceLabel: 'MI DNR Commercial Forest Program',
       },
     });
   }
@@ -417,6 +596,20 @@ function sanitizeFallbackCrossings(
   });
 }
 
+function filterFallbackPublicLands(
+  bundle: Awaited<ReturnType<typeof loadFallbackBundle>>,
+  bbox: BoundingBox
+): GeoJsonFeature<PublicLandProperties>[] {
+  const allFallback = [
+    ...bundle.publicLands.features,
+    ...(bundle.commercialForest?.features ?? []),
+  ];
+  return allFallback.filter((feat) => {
+    const { bbox: featBbox } = featureCenterAndBbox(feat.geometry);
+    return bboxIntersects(featBbox, bbox);
+  });
+}
+
 export async function loadPublicLandsForViewport(
   bbox: BoundingBox,
   zoom: number,
@@ -439,10 +632,7 @@ export async function loadPublicLandsForViewport(
 
   if (options.forceOffline) {
     const bundle = await loadFallbackBundle(options.signal);
-    const filtered = bundle.publicLands.features.filter((feat) => {
-      const { bbox: featBbox } = featureCenterAndBbox(feat.geometry);
-      return bboxIntersects(featBbox, bbox);
-    });
+    const filtered = filterFallbackPublicLands(bundle, bbox);
     return {
       publicLands: { type: 'FeatureCollection', features: filtered },
       skippedBelowMinZoom: false,
@@ -453,49 +643,80 @@ export async function loadPublicLandsForViewport(
   }
 
   const simplificationOffset = zoom >= 13 ? 0.0003 : 0.001;
+  const cfaOffset = zoom >= 13 ? 0.0002 : 0.0005;
 
-  const [egleSettled, usfsSettled] = await Promise.allSettled([
-    fetchArcGisBboxGeoJson<EglePublicLandRawProps>(
-      MICHIGAN_ENDPOINTS.publicConservationLands,
-      bbox,
-      {
-        where: "Ownership <> 'Private' AND PublicAccess <> 'Closed'",
-        outFields:
-          'OBJECTID,SiteId,SiteName,Ownership,Manager,ManagementDescription,PublicAccess,Acres',
-        maxAllowableOffset: simplificationOffset,
-        maxRecords: 1000,
-        signal: options.signal,
-      }
-    ),
-    fetchArcGisBboxGeoJson<UsfsForestRawProps>(
-      MICHIGAN_ENDPOINTS.usfsNationalForests,
-      bbox,
-      {
-        where: "region = '09'",
-        outFields: 'objectid,forestname,region,forestnumber,gis_acres',
-        maxAllowableOffset: simplificationOffset,
-        maxRecords: 100,
-        signal: options.signal,
-      }
-    ),
-  ]);
+  const [egleSettled, usfsSettled, padUsSettled, cfaSettled] =
+    await Promise.allSettled([
+      fetchArcGisBboxGeoJson<EglePublicLandRawProps>(
+        MICHIGAN_ENDPOINTS.publicConservationLands,
+        bbox,
+        {
+          where: "Ownership <> 'Private' AND PublicAccess <> 'Closed'",
+          outFields:
+            'OBJECTID,SiteId,SiteName,Ownership,Manager,ManagementDescription,PublicAccess,Acres',
+          maxAllowableOffset: simplificationOffset,
+          maxRecords: 1000,
+          signal: options.signal,
+        }
+      ),
+      fetchArcGisBboxGeoJson<UsfsSurfaceOwnershipRawProps>(
+        MICHIGAN_ENDPOINTS.usfsNationalForests,
+        bbox,
+        {
+          where: "ownerclassification = 'USDA FOREST SERVICE'",
+          outFields:
+            'objectid,ownerclassification,nfslandunitname,region,gis_acres,casename',
+          maxAllowableOffset: simplificationOffset,
+          maxRecords: 1000,
+          signal: options.signal,
+        }
+      ),
+      fetchArcGisBboxGeoJson<PadUsFeeManagerRawProps>(
+        MICHIGAN_ENDPOINTS.padUsFeeManagers,
+        bbox,
+        {
+          where: "State_Nm = 'MI' AND Own_Name IN ('FWS','NPS','BLM')",
+          outFields:
+            'OBJECTID,Own_Type,Own_Name,Mang_Name,Des_Tp,Unit_Nm,State_Nm,GIS_Acres',
+          maxAllowableOffset: simplificationOffset,
+          maxRecords: 1000,
+          signal: options.signal,
+        }
+      ),
+      zoom >= GIS_GUARDRAILS.commercialForestMinZoom
+        ? fetchArcGisBboxGeoJson<CommercialForestRawProps>(
+            MICHIGAN_ENDPOINTS.commercialForestParcels,
+            bbox,
+            {
+              where: "ParcelStatusText = 'Active'",
+              outFields:
+                'ObjectId,parid,FullLegalName,OwnerTypeText,ParcelStatusText,CountyName,TownName,Town,Range_,Section,Acres,GISAcres,TaxPin',
+              maxAllowableOffset: cfaOffset,
+              maxRecords: 1000,
+              signal: options.signal,
+            }
+          )
+        : Promise.resolve<GeoJsonFeatureCollection<CommercialForestRawProps>>({
+            type: 'FeatureCollection',
+            features: [],
+          }),
+    ]);
 
+  const allSettled = [egleSettled, usfsSettled, padUsSettled, cfaSettled];
   if (
     options.signal?.aborted &&
-    ((egleSettled.status === 'rejected' && isAbortError(egleSettled.reason)) ||
-      (usfsSettled.status === 'rejected' && isAbortError(usfsSettled.reason)))
+    allSettled.some(
+      (res) => res.status === 'rejected' && isAbortError(res.reason)
+    )
   ) {
     const abortErr = new Error('Aborted');
     abortErr.name = 'AbortError';
     throw abortErr;
   }
 
-  if (egleSettled.status === 'rejected' && usfsSettled.status === 'rejected') {
+  if (allSettled.every((res) => res.status === 'rejected')) {
     const bundle = await loadFallbackBundle(options.signal);
-    const filtered = bundle.publicLands.features.filter((feat) => {
-      const { bbox: featBbox } = featureCenterAndBbox(feat.geometry);
-      return bboxIntersects(featBbox, bbox);
-    });
+    const filtered = filterFallbackPublicLands(bundle, bbox);
     return {
       publicLands: { type: 'FeatureCollection', features: filtered },
       skippedBelowMinZoom: false,
@@ -509,8 +730,14 @@ export async function loadPublicLandsForViewport(
   if (usfsSettled.status === 'fulfilled') {
     combined.push(...normalizeUsfsForests(usfsSettled.value));
   }
+  if (padUsSettled.status === 'fulfilled') {
+    combined.push(...normalizePadUsLands(padUsSettled.value));
+  }
   if (egleSettled.status === 'fulfilled') {
     combined.push(...normalizeEglePublicLands(egleSettled.value));
+  }
+  if (cfaSettled.status === 'fulfilled') {
+    combined.push(...normalizeCommercialForestLands(cfaSettled.value));
   }
 
   return {

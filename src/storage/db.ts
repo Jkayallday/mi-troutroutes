@@ -3,6 +3,7 @@ import type {
   BoatingAccessProperties,
   GeoJsonFeature,
   OfflineRegionRecord,
+  PropertyParcelProperties,
   PublicLandProperties,
   StreamCrossingProperties,
   StreamFeatureProperties,
@@ -62,6 +63,16 @@ export interface CachedTroutTrailRow {
   updatedAt: number;
 }
 
+export interface CachedParcelRecord {
+  id: string;
+  minLng: number;
+  minLat: number;
+  maxLng: number;
+  maxLat: number;
+  cachedAt: number;
+  feature: GeoJsonFeature<PropertyParcelProperties>;
+}
+
 export interface CachedGaugeRow {
   siteCode: string;
   reading: UsgsGaugeReading;
@@ -89,6 +100,7 @@ export class TroutRoutesDB extends Dexie {
   cachedBoatingAccess!: Table<CachedBoatingAccessRow, string>;
   cachedCrossings!: Table<CachedCrossingRow, string>;
   cachedTroutTrails!: Table<CachedTroutTrailRow, string>;
+  cachedParcels!: Table<CachedParcelRecord, string>;
   cachedGauges!: Table<CachedGaugeRow, string>;
   cachedGaugeTrends!: Table<CachedGaugeTrendRow, string>;
   offlineRegions!: Table<OfflineRegionRecord, string>;
@@ -104,6 +116,20 @@ export class TroutRoutesDB extends Dexie {
       cachedBoatingAccess: 'id, minLng, minLat, maxLng, maxLat, updatedAt',
       cachedCrossings: 'id, minLng, minLat, maxLng, maxLat, updatedAt',
       cachedTroutTrails: 'id, minLng, minLat, maxLng, maxLat, updatedAt',
+      cachedGauges: 'siteCode, updatedAt',
+      cachedGaugeTrends: 'siteCode',
+      offlineRegions: 'id, name, createdAt',
+      offlineTiles: 'tileKey, url, regionId, createdAt',
+    });
+
+    this.version(2).stores({
+      waypoints: 'id, category, streamName, createdAt, updatedAt',
+      cachedStreams: 'id, minLng, minLat, maxLng, maxLat, updatedAt',
+      cachedPublicLands: 'id, minLng, minLat, maxLng, maxLat, updatedAt',
+      cachedBoatingAccess: 'id, minLng, minLat, maxLng, maxLat, updatedAt',
+      cachedCrossings: 'id, minLng, minLat, maxLng, maxLat, updatedAt',
+      cachedTroutTrails: 'id, minLng, minLat, maxLng, maxLat, updatedAt',
+      cachedParcels: 'id, minLng, minLat, maxLng, maxLat, cachedAt',
       cachedGauges: 'siteCode, updatedAt',
       cachedGaugeTrends: 'siteCode',
       offlineRegions: 'id, name, createdAt',
