@@ -83,8 +83,11 @@ describe('Milestone M2 — Property Ownership Config, GIS Adapters & Dexie v2 Ca
         'https://tiles.arcgis.com/tiles/KzeiCaQsMoeCfoCq/arcgis/rest/services/Regrid_Nationwide_Parcel_Boundaries_v1/MapServer/tile/{z}/{y}/{x}',
       );
 
-      expect(COUNTY_PARCEL_ENDPOINTS).toHaveLength(31);
+      expect(COUNTY_PARCEL_ENDPOINTS).toHaveLength(37);
       const counties = COUNTY_PARCEL_ENDPOINTS.map((c) => c.county);
+      expect(counties).toContain('Jackson');
+      expect(counties).toContain('Lake');
+      expect(COUNTY_PARCEL_ENDPOINTS.find((c) => c.county === 'Jackson')?.hasOwnerName).toBe(true);
       expect(counties.slice(0, 5)).toEqual(['Kent', 'Ottawa', 'Emmet', 'Antrim', 'Marquette']);
       expect(counties).toContain('Kalamazoo');
       expect(counties).toContain('Calhoun (Battle Creek)');

@@ -255,6 +255,32 @@ export const ParcelDetailCard: React.FC<ParcelDetailCardProps> = ({
           )}
         </div>
 
+        {/* Official County Assessor / BS&A Lookup when public GIS omits owner name */}
+        {(!property.ownerName ||
+          /^(private parcel|owner unlisted|unknown)/i.test(property.ownerName.trim())) && (
+          <div
+            className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[11px]"
+            style={{
+              borderColor: 'var(--accent-amber)',
+              backgroundColor: 'var(--bg-elevated)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <span>
+              This county&apos;s free public GIS omits owner names. Look up via Michigan BS&amp;A:
+            </span>
+            <a
+              href={`https://bsaonline.com/?search=${encodeURIComponent(property.parcelId || property.address || property.county || 'Michigan')}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="shrink-0 rounded-lg px-2 py-1 text-[11px] font-bold text-white"
+              style={{ backgroundColor: 'var(--accent-river-solid)' }}
+            >
+              BS&amp;A Lookup
+            </a>
+          </div>
+        )}
+
         {/* Quick Actions */}
         {hasValidCoords && lat !== null && lng !== null && (
           <div className="flex flex-wrap items-center gap-2">
