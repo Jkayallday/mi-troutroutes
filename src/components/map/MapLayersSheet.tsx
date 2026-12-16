@@ -1,15 +1,10 @@
 import React from 'react';
 import {
-  Anchor,
   Compass,
-  Eye,
-  Gauge,
   LandPlot,
   Layers,
   Map as MapIcon,
-  MapPin,
   Mountain,
-  Route,
   Satellite,
   ShieldCheck,
   Sparkles,
@@ -24,6 +19,7 @@ import type {
   MapMode,
   ThemeMode,
 } from '../../types/trout';
+import { MapSymbolSvg } from './mapIcons';
 
 export interface MapLayersSheetProps {
   isOpen: boolean;
@@ -247,89 +243,7 @@ export const MapLayersSheet: React.FC<MapLayersSheetProps> = ({
 
       {/* Body */}
       <div className="field-scroll flex-1 space-y-5 overflow-y-auto p-4 pb-6">
-        {/* Section 1: Base Layers */}
-        <section aria-labelledby="layers-basemap-heading" className="space-y-2">
-          <h3
-            id="layers-basemap-heading"
-            className="text-[11px] font-extrabold tracking-wider uppercase"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            Base Layers
-          </h3>
-          <div className="grid grid-cols-3 gap-2">
-            {BASEMAP_CARDS.map(({ id, domId, label, subtitle, Icon }) => {
-              const active = baseLayer === id;
-              return (
-                <button
-                  key={id}
-                  id={domId}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => onChangeBaseLayer(id)}
-                  className="flex flex-col items-center gap-1 rounded-xl border p-2.5 text-center transition-colors"
-                  style={{
-                    borderColor: active ? 'var(--accent-river-solid)' : 'var(--border-subtle)',
-                    backgroundColor: active ? 'var(--accent-river-solid)' : 'var(--bg-elevated)',
-                    color: active ? '#ffffff' : 'var(--text-primary)',
-                  }}
-                >
-                  <Icon className="h-4 w-4" />
-                  <span className="text-xs font-extrabold">{label}</span>
-                  <span
-                    className="text-[10px]"
-                    style={{ color: active ? 'rgba(255,255,255,0.85)' : 'var(--text-muted)' }}
-                  >
-                    {subtitle}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Section 2: Map Modes */}
-        <section aria-labelledby="layers-mode-heading" className="space-y-2">
-          <h3
-            id="layers-mode-heading"
-            className="text-[11px] font-extrabold tracking-wider uppercase"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            Map Modes
-          </h3>
-          <div className="space-y-1.5">
-            {MODE_CARDS.map(({ id, domId, label, description, Icon }) => {
-              const active = mapMode === id;
-              return (
-                <button
-                  key={id}
-                  id={domId}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => onChangeMapMode(id)}
-                  className="flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors"
-                  style={{
-                    borderColor: active ? 'var(--accent-primary-solid)' : 'var(--border-subtle)',
-                    backgroundColor: active ? 'var(--accent-primary-solid)' : 'var(--bg-elevated)',
-                    color: active ? '#ffffff' : 'var(--text-primary)',
-                  }}
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-xs font-extrabold">{label}</div>
-                    <div
-                      className="text-[11px]"
-                      style={{ color: active ? 'rgba(255,255,255,0.85)' : 'var(--text-muted)' }}
-                    >
-                      {description}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Section 3: Property Ownership */}
+        {/* Section 1: Property Ownership (elevated to top for immediate field access) */}
         <section aria-labelledby="layers-ownership-heading" className="space-y-2">
           <div className="flex items-center justify-between">
             <h3
@@ -341,7 +255,7 @@ export const MapLayersSheet: React.FC<MapLayersSheetProps> = ({
               Property Ownership
             </h3>
             <span className="text-[10px] font-semibold" style={{ color: 'var(--text-muted)' }}>
-              Tap map to inspect
+              Active in all modes · Tap to inspect
             </span>
           </div>
 
@@ -370,7 +284,7 @@ export const MapLayersSheet: React.FC<MapLayersSheetProps> = ({
             <ToggleRow
               id="layer-toggle-private-parcels"
               label="Property Parcels"
-              subtitle="MI DNR LOTS Surface (Z13+) & County Parcels (Z13.5+)"
+              subtitle="DNR LOTS (Z13+), 31 County GIS (Z13.5+) & Statewide Lines (Z15+)"
               badge="Z13+"
               swatchColor="var(--parcel-private-stroke)"
               swatchDashed
@@ -443,9 +357,91 @@ export const MapLayersSheet: React.FC<MapLayersSheetProps> = ({
                 ? `Active county parcels: ${activeCountySources.join(', ')} + MI DNR LOTS`
                 : countyCoverageAvailable
                   ? 'MI DNR LOTS + County GIS active in viewport'
-                  : 'MI DNR LOTS surface parcels active (county tax GIS available in Kent, Ottawa, Emmet, Antrim, Marquette)'}
+                  : 'MI DNR LOTS active · Statewide Regrid parcel lines render at Z15+ across all 83 MI counties'}
             </div>
           )}
+        </section>
+
+        {/* Section 2: Base Layers */}
+        <section aria-labelledby="layers-basemap-heading" className="space-y-2">
+          <h3
+            id="layers-basemap-heading"
+            className="text-[11px] font-extrabold tracking-wider uppercase"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            Base Layers
+          </h3>
+          <div className="grid grid-cols-3 gap-2">
+            {BASEMAP_CARDS.map(({ id, domId, label, subtitle, Icon }) => {
+              const active = baseLayer === id;
+              return (
+                <button
+                  key={id}
+                  id={domId}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onChangeBaseLayer(id)}
+                  className="flex flex-col items-center gap-1 rounded-xl border p-2.5 text-center transition-colors"
+                  style={{
+                    borderColor: active ? 'var(--accent-river-solid)' : 'var(--border-subtle)',
+                    backgroundColor: active ? 'var(--accent-river-solid)' : 'var(--bg-elevated)',
+                    color: active ? '#ffffff' : 'var(--text-primary)',
+                  }}
+                >
+                  <Icon className="h-4 w-4" />
+                  <span className="text-xs font-extrabold">{label}</span>
+                  <span
+                    className="text-[10px]"
+                    style={{ color: active ? 'rgba(255,255,255,0.85)' : 'var(--text-muted)' }}
+                  >
+                    {subtitle}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Section 3: Map Modes */}
+        <section aria-labelledby="layers-mode-heading" className="space-y-2">
+          <h3
+            id="layers-mode-heading"
+            className="text-[11px] font-extrabold tracking-wider uppercase"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            Map Modes
+          </h3>
+          <div className="space-y-1.5">
+            {MODE_CARDS.map(({ id, domId, label, description, Icon }) => {
+              const active = mapMode === id;
+              return (
+                <button
+                  key={id}
+                  id={domId}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onChangeMapMode(id)}
+                  className="flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors"
+                  style={{
+                    borderColor: active ? 'var(--accent-primary-solid)' : 'var(--border-subtle)',
+                    backgroundColor: active ? 'var(--accent-primary-solid)' : 'var(--bg-elevated)',
+                    color: active ? '#ffffff' : 'var(--text-primary)',
+                  }}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold">{label}</div>
+                    <div
+                      className="text-[11px]"
+                      style={{ color: active ? 'rgba(255,255,255,0.85)' : 'var(--text-muted)' }}
+                    >
+                      {description}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </section>
 
         {/* Section 4: Map Overlays & Declutter */}
@@ -470,7 +466,7 @@ export const MapLayersSheet: React.FC<MapLayersSheetProps> = ({
               id="layer-toggle-gauges"
               label="USGS Stream Gauges"
               subtitle="Live CFS flow & water temperature stations"
-              icon={<Gauge className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-river)' }} />}
+              icon={<MapSymbolSvg symbol="sym-gauge" size={18} />}
               checked={layerVisibility.gauges}
               onToggle={() => toggle('gauges')}
             />
@@ -478,7 +474,7 @@ export const MapLayersSheet: React.FC<MapLayersSheetProps> = ({
               id="layer-toggle-boating"
               label="DNR Boat Launches"
               subtitle="Public boating access sites & ramps"
-              icon={<Anchor className="h-4 w-4 shrink-0" style={{ color: '#16a34a' }} />}
+              icon={<MapSymbolSvg symbol="sym-boat-launch" size={18} />}
               checked={layerVisibility.boatingAccess}
               onToggle={() => toggle('boatingAccess')}
             />
@@ -487,7 +483,7 @@ export const MapLayersSheet: React.FC<MapLayersSheetProps> = ({
               label="Road & Trail Crossings"
               subtitle="Bridge & culvert stream crossings"
               badge="Z10.5+"
-              icon={<Route className="h-4 w-4 shrink-0" style={{ color: '#d97706' }} />}
+              icon={<MapSymbolSvg symbol="sym-crossing-public" size={18} />}
               checked={layerVisibility.crossings}
               onToggle={() => toggle('crossings')}
             />
@@ -495,7 +491,7 @@ export const MapLayersSheet: React.FC<MapLayersSheetProps> = ({
               id="layer-toggle-trout-trails"
               label="Michigan Trout Trails"
               subtitle="Featured destination trout waters"
-              icon={<Eye className="h-4 w-4 shrink-0" style={{ color: '#b45309' }} />}
+              icon={<MapSymbolSvg symbol="sym-trout-trail" size={18} />}
               checked={layerVisibility.troutTrails}
               onToggle={() => toggle('troutTrails')}
             />
@@ -503,7 +499,7 @@ export const MapLayersSheet: React.FC<MapLayersSheetProps> = ({
               id="layer-toggle-waypoints"
               label="My Waypoints"
               subtitle="Saved fishing pins & hatch notes"
-              icon={<MapPin className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />}
+              icon={<MapSymbolSvg symbol="sym-wp-access" size={18} />}
               checked={layerVisibility.waypoints}
               onToggle={() => toggle('waypoints')}
             />
@@ -511,7 +507,7 @@ export const MapLayersSheet: React.FC<MapLayersSheetProps> = ({
               id="layer-toggle-fly-shops"
               label="Fly & Bait Shops"
               subtitle="Michigan fly shops, outfitters & bait stores"
-              icon={<MapPin className="h-4 w-4 shrink-0" style={{ color: '#c2410c' }} />}
+              icon={<MapSymbolSvg symbol="sym-fly-shop" size={18} />}
               checked={layerVisibility.flyShops}
               onToggle={() => toggle('flyShops')}
             />
@@ -520,7 +516,7 @@ export const MapLayersSheet: React.FC<MapLayersSheetProps> = ({
               label="Dams & Cold Feeders"
               subtitle="EGLE dams (tailwaters) & unlisted coldwater feeder creeks"
               badge="Z11+"
-              icon={<Sparkles className="h-4 w-4 shrink-0" style={{ color: '#0284c7' }} />}
+              icon={<MapSymbolSvg symbol="sym-tailwater" size={18} />}
               checked={layerVisibility.coldFeedersAndDams}
               onToggle={() => toggle('coldFeedersAndDams')}
             />

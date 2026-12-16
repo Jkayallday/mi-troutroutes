@@ -62,8 +62,8 @@ describe('Milestone M2 — Property Ownership Config, GIS Adapters & Dexie v2 Ca
     vi.restoreAllMocks();
   });
 
-  describe('michiganData.ts M2 configuration contract', () => {
-    it('configures verified USFS surface ownership, CFA, DNR LOTS, PAD-US, and 5 Michigan county parcel endpoints', () => {
+  describe('michiganData.ts M2/M3 configuration contract', () => {
+    it('configures verified USFS surface ownership, CFA, DNR LOTS, PAD-US, Regrid Z15–Z17 tiles, and all 31 Michigan county parcel endpoints', () => {
       expect(MICHIGAN_ENDPOINTS.usfsNationalForests).toContain(
         'EDW_SurfaceOwnership_01/MapServer/0',
       );
@@ -79,9 +79,22 @@ describe('Milestone M2 — Property Ownership Config, GIS Adapters & Dexie v2 Ca
       expect(MICHIGAN_ENDPOINTS.padUsFeeManagers).toContain(
         'Fee_Managers_PADUS/FeatureServer/0',
       );
+      expect(MICHIGAN_ENDPOINTS.regridParcelBoundaryTiles).toBe(
+        'https://tiles.arcgis.com/tiles/KzeiCaQsMoeCfoCq/arcgis/rest/services/Regrid_Nationwide_Parcel_Boundaries_v1/MapServer/tile/{z}/{y}/{x}',
+      );
 
+      expect(COUNTY_PARCEL_ENDPOINTS).toHaveLength(31);
       const counties = COUNTY_PARCEL_ENDPOINTS.map((c) => c.county);
-      expect(counties).toEqual(['Kent', 'Ottawa', 'Emmet', 'Antrim', 'Marquette']);
+      expect(counties.slice(0, 5)).toEqual(['Kent', 'Ottawa', 'Emmet', 'Antrim', 'Marquette']);
+      expect(counties).toContain('Kalamazoo');
+      expect(counties).toContain('Calhoun (Battle Creek)');
+      expect(counties).toContain('Allegan');
+      expect(counties).toContain('Newaygo');
+      expect(counties).toContain('Kalkaska');
+      expect(counties).toContain('Roscommon');
+      expect(counties).toContain('Oakland');
+      expect(counties).toContain('Schoolcraft');
+      expect(counties).toContain('Mackinac');
 
       const [miW, miS, miE, miN] = MICHIGAN_STATE_BBOX;
       for (const cfg of COUNTY_PARCEL_ENDPOINTS) {
@@ -103,11 +116,13 @@ describe('Milestone M2 — Property Ownership Config, GIS Adapters & Dexie v2 Ca
       }
     });
 
-    it('enforces M2 GIS zoom guardrails, ownership color tokens, and default layer visibility', () => {
+    it('enforces M2/M3 GIS zoom guardrails, ownership color tokens, and default layer visibility', () => {
       expect(GIS_GUARDRAILS.publicLandsMinZoom).toBe(11);
       expect(GIS_GUARDRAILS.commercialForestMinZoom).toBe(11);
       expect(GIS_GUARDRAILS.dnrParcelDetailMinZoom).toBe(13);
       expect(GIS_GUARDRAILS.countyParcelsMinZoom).toBe(13.5);
+      expect(GIS_GUARDRAILS.regridParcelTilesMinZoom).toBe(15);
+      expect(GIS_GUARDRAILS.regridParcelTilesMaxZoom).toBe(17);
 
       expect(PUBLIC_LAND_COLORS.federal_wildlife_park).toMatchObject({
         fill: expect.stringMatching(/^#/),
@@ -592,6 +607,76 @@ describe('Milestone M2 — Property Ownership Config, GIS Adapters & Dexie v2 Ca
       expect(res.parcels.features).toHaveLength(1);
       expect(res.parcels.features[0]?.properties.ownerName).toBe('GRAND RIVER TRUST');
       expect(res.parcels.features[0]?.properties.parcelId).toBe('70-03-22-300-012');
+    });
+
+    it('normalizes Kalamazoo dual owner names and keeps Oakland ownerName === null', async () => {
+      const kzooCfg = COUNTY_PARCEL_ENDPOINTS.find((c) => c.county === 'Kalamazoo')!;
+      const oaklandCfg = COUNTY_PARCEL_ENDPOINTS.find((c) => c.county === 'Oakland')!;
+      const kzooBbox: BoundingBox = [-85.62, 42.26, -85.54, 42.31];
+      const oaklandBbox: BoundingBox = [-83.25, 42.65, -83.18, 42.71];
+
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.startsWith(MICHIGAN_ENDPOINTS.dnrLotsSurfaceParcels)) {
+          return jsonResponse({ type: 'FeatureCollection', features: [] });
+        }
+        if (url.startsWith(kzooCfg.url)) {
+          return jsonResponse({
+            type: 'FeatureCollection',
+            features: [
+              {
+                type: 'Feature',
+                id: 901,
+                geometry: SAMPLE_POLY,
+                properties: {
+                  objectid: 901,
+                  pelnumber: '06-14-200-010',
+                  onername1: 'SMITH JOHN',
+                  onername2: 'SMITH JANE',
+                  pcombined: '100 SPRING BROOK RD',
+                  presscity: 'RICHLAND',
+                  prtyclstxt: 'Residential',
+                },
+              },
+            ],
+          });
+        }
+        if (url.startsWith(oaklandCfg.url)) {
+          return jsonResponse({
+            type: 'FeatureCollection',
+            features: [
+              {
+                type: 'Feature',
+                id: 902,
+                geometry: SAMPLE_POLY,
+                properties: {
+                  OBJECTID_12: 902,
+                  PIN: '10-22-300-001',
+                  SITEADDRESS: '500 PAINT CREEK TRL',
+                  SITECITY: 'ROCHESTER',
+                  CLASSCODE: '401',
+                },
+              },
+            ],
+          });
+        }
+        return jsonResponse({ type: 'FeatureCollection', features: [] });
+      });
+
+      const kzooRes = await loadParcelsForViewport(kzooBbox, 14.5);
+      expect(kzooRes.activeCountySources).toContain('Kalamazoo');
+      const kzooParcel = kzooRes.parcels.features[0]!.properties;
+      expect(kzooParcel.ownerName).toBe('SMITH JOHN / SMITH JANE');
+      expect(kzooParcel.parcelId).toBe('06-14-200-010');
+      expect(kzooParcel.address).toBe('100 SPRING BROOK RD, RICHLAND');
+      expect(kzooParcel.propertyClass).toBe('Residential');
+
+      const oakRes = await loadParcelsForViewport(oaklandBbox, 14.5);
+      expect(oakRes.activeCountySources).toContain('Oakland');
+      const oakParcel = oakRes.parcels.features[0]!.properties;
+      expect(oakParcel.ownerName).toBeNull();
+      expect(oakParcel.parcelId).toBe('10-22-300-001');
+      expect(oakParcel.address).toBe('500 PAINT CREEK TRL, ROCHESTER');
     });
   });
 

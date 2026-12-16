@@ -1023,12 +1023,21 @@ export function App(): React.ReactElement {
     setLayersSheetOpen(false);
   }, []);
 
+  const handleToggleLayer = useCallback((key: keyof LayerVisibilityState) => {
+    setLayerVisibility((prev) => ({
+      ...prev,
+      [key]: !prev[key],
+    }));
+  }, []);
+
   return (
     <main className="relative h-screen w-screen overflow-hidden">
       <TroutMap
         baseLayer={baseLayer}
         mapMode={mapMode}
         theme={theme}
+        zoom={zoom}
+        activeCountySources={activeCountySources}
         streams={filteredStreamsCollection}
         publicLands={publicLands}
         parcels={parcels}
@@ -1054,6 +1063,7 @@ export function App(): React.ReactElement {
         onViewportChange={handleViewportChange}
         onSelectStream={handleSelectStream}
         onSelectProperty={handleSelectProperty}
+        onToggleLayer={handleToggleLayer}
         onMapClickAction={handleMapClickAction}
         onOfflineBboxSelect={handleOfflineBboxSelect}
       />
@@ -1150,6 +1160,7 @@ export function App(): React.ReactElement {
         loadingTrend={loadingTrend}
         boatingAccess={boatingAccess}
         crossings={crossings}
+        troutTrails={troutTrails}
         onClose={() => setSelectedStream(null)}
         onDropWaypoint={handleDropWaypointFromStream}
         onDownloadStreamOffline={handleDownloadStreamOffline}

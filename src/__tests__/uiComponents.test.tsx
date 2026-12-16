@@ -8,6 +8,8 @@ interface MockMapInstance {
   handlers: Map<string, Array<(e?: unknown) => void>>;
   sources: Map<string, { setData: ReturnType<typeof vi.fn> }>;
   layers: Set<string>;
+  layerSpecs: Map<string, Record<string, unknown>>;
+  images: Set<string>;
   paintCalls: Array<{ layerId: string; prop: string; value: unknown }>;
   layoutCalls: Array<{ layerId: string; prop: string; value: unknown }>;
   remove: ReturnType<typeof vi.fn>;
@@ -23,6 +25,8 @@ vi.mock('maplibre-gl', () => {
     handlers = new Map<string, Array<(e?: unknown) => void>>();
     sources = new Map<string, { setData: ReturnType<typeof vi.fn> }>();
     layers = new Set<string>();
+    layerSpecs = new Map<string, Record<string, unknown>>();
+    images = new Set<string>();
     paintCalls: Array<{ layerId: string; prop: string; value: unknown }> = [];
     layoutCalls: Array<{ layerId: string; prop: string; value: unknown }> = [];
     canvas = { style: { cursor: '' } };
@@ -51,12 +55,24 @@ vi.mock('maplibre-gl', () => {
       };
     }
 
+    getCenter() {
+      return { lng: -84.7, lat: 44.65 };
+    }
+
     getZoom(): number {
       return 6.6;
     }
 
     getCanvas() {
       return this.canvas;
+    }
+
+    hasImage(id: string): boolean {
+      return this.images.has(id);
+    }
+
+    addImage(id: string): void {
+      this.images.add(id);
     }
 
     addSource(id: string): void {
@@ -67,8 +83,9 @@ vi.mock('maplibre-gl', () => {
       return this.sources.get(id);
     }
 
-    addLayer(layer: { id: string }): void {
+    addLayer(layer: { id: string } & Record<string, unknown>): void {
       this.layers.add(layer.id);
+      this.layerSpecs.set(layer.id, layer);
     }
 
     getLayer(id: string): boolean {
@@ -113,6 +130,11 @@ import { FieldToolsDrawer } from '../components/drawer/FieldToolsDrawer';
 import { StreamDetailDrawer } from '../components/drawer/StreamDetailDrawer';
 import { FilterPanel } from '../components/filters/FilterPanel';
 import { MapLegend } from '../components/map/MapLegend';
+import {
+  MAP_SYMBOL_IDS,
+  registerMapIcons,
+  registerSingleMapIcon,
+} from '../components/map/mapIcons';
 import { ModeSwitcherBar } from '../components/map/ModeSwitcherBar';
 import {
   DNR_REGULATION_META,
@@ -740,5 +762,142 @@ describe('UI component and App DOM regression tests', () => {
     );
     expect(dds[0]).toBe('Jan 1 – Dec 31');
     expect(dds[1]).toBe('Zero possession (Catch & Release)');
+  });
+
+  it('mapIcons registers all symbol IDs via map.addImage and degrades safely when addImage is absent', () => {
+    const added = new Set<string>();
+    const fakeMap = {
+      hasImage: (id: string) => added.has(id),
+      addImage: vi.fn((id: string) => {
+        added.add(id);
+      }),
+    };
+
+    registerMapIcons(fakeMap as never);
+    expect(added.size).toBe(MAP_SYMBOL_IDS.length);
+    for (const id of MAP_SYMBOL_IDS) {
+      expect(added.has(id)).toBe(true);
+    }
+
+    // Calling again should not duplicate already-registered images
+    const callCountAfterFirst = fakeMap.addImage.mock.calls.length;
+    registerMapIcons(fakeMap as never);
+    expect(fakeMap.addImage.mock.calls.length).toBe(callCountAfterFirst);
+
+    // Unknown ID returns false cleanly
+    expect(registerSingleMapIcon(fakeMap as never, 'unknown-icon-id')).toBe(false);
+
+    // Degrades safely when addImage is missing
+    expect(() => registerMapIcons({} as never)).not.toThrow();
+    expect(registerSingleMapIcon({} as never, 'sym-dam')).toBe(false);
+  });
+
+  it('TroutMap creates symbol layers for POI overlays, Regrid raster layer at minzoom 15, keeps Public Lands visible in Regulations mode, and toggles parcels via #quick-toggle-parcels-btn', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline in test')));
+
+    const appEl = await renderNode(<App />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const mapInst = mockMapState.instances[0];
+    expect(mapInst).toBeDefined();
+
+    // All map icons registered
+    for (const id of MAP_SYMBOL_IDS) {
+      expect(mapInst!.images.has(id)).toBe(true);
+    }
+
+    // All 7 POI layers + cold-feeders-symbols are type: 'symbol'
+    const symbolLayerIds = [
+      'boating-access-symbols',
+      'crossings-symbols',
+      'trout-trails-symbols',
+      'cold-feeders-symbols',
+      'wrd-dams-symbols',
+      'fishing-shops-symbols',
+      'usgs-gauges-symbols',
+      'waypoints-symbols',
+    ];
+    for (const layerId of symbolLayerIds) {
+      const spec = mapInst!.layerSpecs.get(layerId);
+      expect(spec).toBeDefined();
+      expect(spec?.type).toBe('symbol');
+    }
+
+    // Regrid parcel boundary raster overlay has minzoom: 15
+    const regridSpec = mapInst!.layerSpecs.get('regrid-parcel-boundaries-layer');
+    expect(regridSpec).toBeDefined();
+    expect(regridSpec?.type).toBe('raster');
+    expect(regridSpec?.minzoom).toBe(15);
+
+    // Switch to Regulations mode — Public Lands & CFA MUST remain visible (not suppressed)
+    const regBtn = appEl.querySelector('#mode-regulations') as HTMLButtonElement;
+    expect(regBtn).not.toBeNull();
+    await act(async () => {
+      regBtn.click();
+    });
+
+    const publicFillVis = mapInst!.layoutCalls
+      .filter((c) => c.layerId === 'public-lands-fill' && c.prop === 'visibility')
+      .pop();
+    expect(publicFillVis?.value).toBe('visible');
+
+    const cfaVis = mapInst!.layoutCalls
+      .filter((c) => c.layerId === 'public-lands-cfa-outline' && c.prop === 'visibility')
+      .pop();
+    expect(cfaVis?.value).toBe('visible');
+
+    // Quick toggle Parcels button toggles privateParcels OFF and back ON
+    const quickParcelsBtn = appEl.querySelector('#quick-toggle-parcels-btn') as HTMLButtonElement;
+    expect(quickParcelsBtn).not.toBeNull();
+    expect(quickParcelsBtn.getAttribute('aria-pressed')).toBe('true');
+
+    await act(async () => {
+      quickParcelsBtn.click();
+    });
+    expect(quickParcelsBtn.getAttribute('aria-pressed')).toBe('false');
+    const regridOff = mapInst!.layoutCalls
+      .filter((c) => c.layerId === 'regrid-parcel-boundaries-layer' && c.prop === 'visibility')
+      .pop();
+    expect(regridOff?.value).toBe('none');
+
+    await act(async () => {
+      quickParcelsBtn.click();
+    });
+    expect(quickParcelsBtn.getAttribute('aria-pressed')).toBe('true');
+    const regridOn = mapInst!.layoutCalls
+      .filter((c) => c.layerId === 'regrid-parcel-boundaries-layer' && c.prop === 'visibility')
+      .pop();
+    expect(regridOn?.value).toBe('visible');
+    expect(appEl.querySelector('#parcel-status-pill')).not.toBeNull();
+  });
+
+  it('MapLegend renders crisp SVG symbol badges for dams, tailwaters, shops, gauges, launches, crossings, cold feeders, and waypoints', async () => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 1024, configurable: true });
+    try {
+      const legendEl = await renderNode(
+        <MapLegend mapMode="guide" zoom={12} visibleStreamCount={8} theme="light" />,
+      );
+
+      const expectedSymbols = [
+        'sym-dam',
+        'sym-tailwater',
+        'sym-fly-shop',
+        'sym-gauge',
+        'sym-boat-launch',
+        'sym-crossing-public',
+        'sym-cold-feeder',
+        'sym-wp-access',
+      ];
+
+      for (const sym of expectedSymbols) {
+        const svg = legendEl.querySelector(`svg[data-map-symbol="${sym}"]`);
+        expect(svg).not.toBeNull();
+      }
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: originalWidth, configurable: true });
+    }
   });
 });

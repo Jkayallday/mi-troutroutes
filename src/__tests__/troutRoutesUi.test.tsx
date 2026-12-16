@@ -455,5 +455,94 @@ describe('Milestone M2 — TroutRoutes UI Component Tests', () => {
         Object.defineProperty(window, 'innerWidth', { value: originalWidth, configurable: true });
       }
     });
+
+    it('renders 4-season fly tabs, shows location-exclusive Brown Trout only & Winter FO-200 closure on South Branch Kalamazoo River, and zero Croton/Rockford/Steelhead bleed', async () => {
+      const sbKalamazoo: GeoJsonFeature<StreamFeatureProperties> = {
+        type: 'Feature',
+        id: 'egle-sb-kazoo',
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [-84.74, 42.16],
+            [-84.68, 42.18],
+          ],
+        },
+        properties: {
+          id: 'egle-sb-kazoo',
+          objectId: 9010,
+          comId: null,
+          name: 'South Branch Kalamazoo River',
+          watershed: 'Kalamazoo',
+          huc8: '04050003',
+          reachCode: '04050003000101',
+          regCode: 'Type 1',
+          baseStreamType: 'Type 1',
+          regDescription: 'Type 1 Designated Trout Stream',
+          designated: true,
+          qualityTier: 'designated',
+          isBlueRibbon: false,
+          isTroutTrail: false,
+          hasPublicAccess: true,
+          lengthKm: 6.4,
+          centerLat: 42.17,
+          centerLng: -84.71,
+        },
+      };
+
+      const el = await renderNode(
+        <StreamDetailDrawer
+          stream={sbKalamazoo}
+          gauges={[]}
+          boatingAccess={{ type: 'FeatureCollection', features: [] }}
+          crossings={{ type: 'FeatureCollection', features: [] }}
+          onClose={() => {}}
+          onDropWaypoint={() => {}}
+        />,
+      );
+
+      const fieldGuide = el.querySelector('#drawer-field-guide');
+      expect(fieldGuide).not.toBeNull();
+      const text = fieldGuide?.textContent ?? '';
+
+      // Location-exclusive species: Brown Trout only, zero Steelhead/Salmon/Croton/Rockford bleed
+      expect(text).toContain('Brown Trout');
+      expect(text).not.toContain('Steelhead');
+      expect(text).not.toContain('Salmon');
+      expect(text).not.toContain('Croton');
+      expect(text).not.toContain('Rockford');
+
+      // Reach label and profile source badge rendered
+      expect(el.querySelector('#field-guide-reach-label')?.textContent).toBeTruthy();
+      expect(el.querySelector('#field-guide-source-badge')?.textContent).toContain(
+        'River-Specific Profile',
+      );
+
+      // All 4 season tabs exist
+      const springTab = el.querySelector('#season-tab-spring') as HTMLButtonElement;
+      const summerTab = el.querySelector('#season-tab-summer') as HTMLButtonElement;
+      const fallTab = el.querySelector('#season-tab-fall') as HTMLButtonElement;
+      const winterTab = el.querySelector('#season-tab-winter') as HTMLButtonElement;
+      expect(springTab).not.toBeNull();
+      expect(summerTab).not.toBeNull();
+      expect(fallTab).not.toBeNull();
+      expect(winterTab).not.toBeNull();
+
+      // Clicking Spring shows fly patterns & hides closed notice
+      await act(async () => {
+        springTab.click();
+      });
+      expect(springTab.getAttribute('aria-selected')).toBe('true');
+      expect(el.querySelector('#season-fly-panel')).not.toBeNull();
+      expect(el.querySelector('#season-closed-notice')).toBeNull();
+
+      // Clicking Winter on Type 1 stream shows FO-200 Closed Season notice instead of fly patterns
+      await act(async () => {
+        winterTab.click();
+      });
+      expect(winterTab.getAttribute('aria-selected')).toBe('true');
+      expect(el.querySelector('#season-closed-notice')).not.toBeNull();
+      expect(el.querySelector('#season-closed-notice')?.textContent).toContain('Closed Season');
+      expect(el.querySelector('#season-fly-panel')).toBeNull();
+    });
   });
 });

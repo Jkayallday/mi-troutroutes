@@ -115,19 +115,34 @@ function normalizeDnrLotsParcels(
   return features;
 }
 
+function getRawField(props: RawRecord, fieldName?: string): unknown {
+  if (!fieldName) return undefined;
+  if (fieldName in props) return props[fieldName];
+  const lower = fieldName.toLowerCase();
+  for (const key of Object.keys(props)) {
+    if (key.toLowerCase() === lower) {
+      return props[key];
+    }
+  }
+  return undefined;
+}
+
 function normalizeCountyParcels(
   raw: GeoJsonFeatureCollection<RawRecord>,
   config: CountyParcelEndpointConfig
 ): GeoJsonFeature<PropertyParcelProperties>[] {
   const features: GeoJsonFeature<PropertyParcelProperties>[] = [];
   const fm = config.fieldMap;
-  const countySlug = config.county.toLowerCase().replace(/\s+/g, '-');
+  const countySlug = config.county
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
 
   for (const feat of raw.features) {
     const props = feat.properties ?? {};
     const rawId =
-      (fm.id ? cleanNullableStr(props[fm.id]) : null) ??
-      (fm.parcelId ? cleanNullableStr(props[fm.parcelId]) : null) ??
+      cleanNullableStr(getRawField(props, fm.id)) ??
+      cleanNullableStr(getRawField(props, fm.parcelId)) ??
       (feat.id != null ? cleanNullableStr(feat.id) : null) ??
       String(features.length + 1);
     const id = `county-${countySlug}-${rawId}`;
@@ -135,8 +150,8 @@ function normalizeCountyParcels(
     // Real county-published owner name ONLY — NEVER fabricate or mock.
     let ownerName: string | null = null;
     if (config.hasOwnerName && fm.ownerName) {
-      const primary = cleanNullableStr(props[fm.ownerName]);
-      const secondary = fm.ownerName2 ? cleanNullableStr(props[fm.ownerName2]) : null;
+      const primary = cleanNullableStr(getRawField(props, fm.ownerName));
+      const secondary = cleanNullableStr(getRawField(props, fm.ownerName2));
       if (primary && secondary && secondary.toLowerCase() !== primary.toLowerCase()) {
         ownerName = `${primary} / ${secondary}`;
       } else {
@@ -144,17 +159,17 @@ function normalizeCountyParcels(
       }
     }
 
-    const street = fm.address ? cleanNullableStr(props[fm.address]) : null;
-    const city = fm.city ? cleanNullableStr(props[fm.city]) : null;
+    const street = cleanNullableStr(getRawField(props, fm.address));
+    const city = cleanNullableStr(getRawField(props, fm.city));
     const address =
       street && city && !street.toLowerCase().includes(city.toLowerCase())
         ? `${street}, ${city}`
         : street ?? city;
 
-    const parcelId = fm.parcelId ? cleanNullableStr(props[fm.parcelId]) : null;
-    const county = (fm.county ? cleanNullableStr(props[fm.county]) : null) ?? config.county;
-    const propertyClass = fm.propertyClass ? cleanNullableStr(props[fm.propertyClass]) : null;
-    const acres = fm.acres ? cleanPositiveNumber(props[fm.acres]) : null;
+    const parcelId = cleanNullableStr(getRawField(props, fm.parcelId));
+    const county = cleanNullableStr(getRawField(props, fm.county)) ?? config.county;
+    const propertyClass = cleanNullableStr(getRawField(props, fm.propertyClass));
+    const acres = cleanPositiveNumber(getRawField(props, fm.acres));
 
     features.push({
       type: 'Feature',

@@ -41,6 +41,19 @@ function clean(v: unknown): string {
   return typeof v === 'string' ? v.trim() : '';
 }
 
+const MAJOR_MI_TAILWATER_DAM_PATTERN =
+  /\b(mio|foote|tippy|hodenpyl|croton|hardy|rockford|alcona|loud|cooke|five\s+channels|boardman|union\s+street|allegan|calkins|kleber|boney\s+falls|bond\s+falls)\b/i;
+
+/**
+ * Deterministically identifies Michigan trout tailwater dams (hydroelectric facilities
+ * or major named trout-river tailwater dams).
+ */
+export function isMichiganTailwaterDam(name: string, purpose: string): boolean {
+  if (/hydro/i.test(purpose)) return true;
+  if (MAJOR_MI_TAILWATER_DAM_PATTERN.test(name)) return true;
+  return false;
+}
+
 /**
  * Loads official Michigan EGLE WRD Dams (tailwaters/spillways) and Cold / Cold-Transitional
  * Streams (unlisted cold-water headwaters & feeder creeks) strictly gated to zoom >= 11.
@@ -104,20 +117,23 @@ export async function loadColdFeedersAndDamsForViewport(
           : centerLng;
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
       const id = `dam-${p.OBJECTID ?? damFeatures.length + 1}`;
+      const name = clean(p.Popularname) || clean(p.DamName) || 'Michigan Dam / Tailwater';
+      const purpose = clean(p.Purpose);
       damFeatures.push({
         type: 'Feature',
         id,
         geometry: { type: 'Point', coordinates: [lng, lat] },
         properties: {
           id,
-          name: clean(p.Popularname) || clean(p.DamName) || 'Michigan Dam / Tailwater',
+          name,
           river: clean(p.River) || 'Unnamed Tributary',
           county: clean(p.CountyName),
           damType: clean(p.DamType) || 'Dam',
           owner: clean(p.Owner),
-          purpose: clean(p.Purpose),
+          purpose,
           lat,
           lng,
+          isTailwater: isMichiganTailwaterDam(name, purpose),
         },
       });
     }

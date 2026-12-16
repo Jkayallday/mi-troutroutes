@@ -167,7 +167,10 @@ export interface DamPointProperties {
   purpose: string;
   lat: number;
   lng: number;
+  isTailwater?: boolean;
 }
+
+export type DamFeatureProperties = DamPointProperties;
 
 export interface ColdwaterFeederProperties {
   id: string;

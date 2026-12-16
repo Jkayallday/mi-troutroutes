@@ -31,12 +31,15 @@ import type {
   StreamCrossingProperties,
   StreamFeatureProperties,
   ThemeMode,
+  TroutTrailPointProperties,
   UsgsGaugeReading,
   UsgsGaugeTrend,
 } from '../../types/trout';
 import {
+  getCurrentFishingSeason,
   getStreamFieldGuide,
   scoreAccessPointTier,
+  type FishingSeason,
 } from '../../config/michiganFieldGuide';
 import { getReadableTextOnHex } from '../../utils/colorContrast';
 import { getSolunarSnapshot } from '../../utils/solunar';
@@ -51,6 +54,7 @@ export interface StreamDetailDrawerProps {
   loadingTrend?: boolean;
   boatingAccess: GeoJsonFeatureCollection<BoatingAccessProperties>;
   crossings: GeoJsonFeatureCollection<StreamCrossingProperties>;
+  troutTrails?: GeoJsonFeatureCollection<TroutTrailPointProperties>;
   onClose: () => void;
   onDropWaypoint: (stream: GeoJsonFeature<StreamFeatureProperties>, coords: [number, number]) => void;
   onDownloadStreamOffline?: (stream: GeoJsonFeature<StreamFeatureProperties>) => void;
@@ -124,6 +128,7 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
   loadingTrend = false,
   boatingAccess,
   crossings,
+  troutTrails,
   onClose,
   onDropWaypoint,
   onDownloadStreamOffline,
@@ -133,6 +138,7 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
   const [isExpanded, setIsExpanded] = useState<boolean>(() =>
     typeof window === 'undefined' ? true : window.innerWidth >= 640,
   );
+  const [activeSeason, setActiveSeason] = useState<FishingSeason>(() => getCurrentFishingSeason());
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.innerWidth < 640) {
@@ -140,6 +146,7 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
     } else {
       setIsExpanded(true);
     }
+    setActiveSeason(getCurrentFishingSeason());
   }, [stream?.properties.id]);
 
   const anchorLat = tapLocation ? tapLocation[1] : stream?.properties.centerLat ?? 44.3148;
@@ -965,8 +972,18 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
 
         {/* Michigan Field & Fly Guide + Solunar Moon Phase */}
         {(() => {
-          const guide = getStreamFieldGuide(p, gauge);
+          const guide = getStreamFieldGuide(p, gauge, { troutTrails });
           const solunar = getSolunarSnapshot();
+          const sourceBadge =
+            guide.profileSource === 'dnr_trout_trail'
+              ? { label: 'DNR Trout Trails Verified', bg: '#b45309' }
+              : guide.profileSource === 'river_profile'
+                ? { label: 'River-Specific Profile', bg: '#0f766e' }
+                : { label: 'Watershed Estimate', bg: '#475569' };
+          const activeSeasonGuide =
+            guide.seasonalFlies.find((s) => s.season === activeSeason) ??
+            guide.seasonalFlies[0];
+
           return (
             <section
               id="drawer-field-guide"
@@ -993,6 +1010,39 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
                   {solunar.phaseEmoji} {solunar.phaseName} ({solunar.illuminationPct}%)
                 </span>
               </div>
+
+              {/* Reach Label & Profile Source Badge */}
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span
+                  id="field-guide-reach-label"
+                  className="text-xs font-extrabold"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  {guide.reachLabel}
+                </span>
+                <span
+                  id="field-guide-source-badge"
+                  className="rounded-full px-2 py-0.5 text-[10px] font-extrabold text-white"
+                  style={{ backgroundColor: sourceBadge.bg }}
+                >
+                  {sourceBadge.label}
+                </span>
+              </div>
+
+              {guide.dnrTroutTrailNote && (
+                <div
+                  id="field-guide-dnr-note"
+                  className="rounded-lg border px-2.5 py-1.5 text-[11px] font-medium"
+                  style={{
+                    borderColor: '#b45309',
+                    backgroundColor: 'var(--bg-elevated)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <strong style={{ color: '#b45309' }}>DNR Biologist Note: </strong>
+                  {guide.dnrTroutTrailNote}
+                </div>
+              )}
 
               <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
                 {guide.summary}
@@ -1098,17 +1148,122 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
                 </div>
               </div>
 
-              {/* Flies & Bait / Lures */}
+              {/* Interactive 4-Season Fly & Hatch Calendar */}
               <div className="space-y-1.5 text-xs">
-                <div className="rounded-lg p-2.5" style={{ backgroundColor: 'var(--bg-elevated)' }}>
-                  <div className="text-[10px] font-extrabold uppercase" style={{ color: 'var(--text-muted)' }}>
-                    Top Flies &amp; Hatch Patterns
+                <div
+                  className="rounded-lg p-2.5 space-y-2"
+                  style={{ backgroundColor: 'var(--bg-elevated)' }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[10px] font-extrabold uppercase" style={{ color: 'var(--text-muted)' }}>
+                      Seasonal Fly &amp; Hatch Guide
+                    </div>
+                    {activeSeasonGuide && (
+                      <span
+                        className="text-[10px] font-bold"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {activeSeasonGuide.months}
+                      </span>
+                    )}
                   </div>
-                  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px]" style={{ color: 'var(--text-primary)' }}>
-                    {guide.topFlies.map((f) => (
-                      <li key={f}>{f}</li>
-                    ))}
-                  </ul>
+
+                  <div
+                    role="tablist"
+                    aria-label="Seasonal Fly Calendar"
+                    className="grid grid-cols-4 gap-1"
+                  >
+                    {guide.seasonalFlies.map((entry) => {
+                      const isSelected = activeSeasonGuide?.season === entry.season;
+                      return (
+                        <button
+                          key={entry.season}
+                          id={`season-tab-${entry.season.toLowerCase()}`}
+                          type="button"
+                          role="tab"
+                          aria-selected={isSelected}
+                          onClick={() => setActiveSeason(entry.season)}
+                          className="rounded-lg border px-1.5 py-1 text-[11px] font-extrabold transition-colors"
+                          style={{
+                            borderColor: isSelected
+                              ? entry.isClosedSeason
+                                ? 'var(--accent-danger-solid)'
+                                : 'var(--accent-primary-solid)'
+                              : 'var(--border-subtle)',
+                            backgroundColor: isSelected
+                              ? entry.isClosedSeason
+                                ? 'var(--accent-danger-solid)'
+                                : 'var(--accent-primary-solid)'
+                              : 'var(--bg-surface-solid)',
+                            color: isSelected ? '#ffffff' : 'var(--text-primary)',
+                          }}
+                        >
+                          {entry.season}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {activeSeasonGuide?.isClosedSeason ? (
+                    <div
+                      id="season-closed-notice"
+                      role="alert"
+                      className="flex items-start gap-2 rounded-lg border px-2.5 py-2 text-[11px] font-bold"
+                      style={{
+                        borderColor: 'var(--accent-danger-solid)',
+                        backgroundColor: 'var(--bg-surface-solid)',
+                        color: 'var(--accent-danger)',
+                      }}
+                    >
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                      <div>
+                        <div>Closed Season ({p.regCode} · FO-200)</div>
+                        <p className="mt-0.5 font-medium" style={{ color: 'var(--text-secondary)' }}>
+                          {activeSeasonGuide.note ||
+                            'Fishing is closed during winter on this regulation type. Confirm Michigan DNR FO-200 open season dates before fishing.'}
+                        </p>
+                      </div>
+                    </div>
+                  ) : activeSeasonGuide ? (
+                    <div className="space-y-1.5" id="season-fly-panel">
+                      {activeSeasonGuide.hatches.length > 0 && (
+                        <div>
+                          <div
+                            className="text-[10px] font-bold uppercase"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            Key Hatches &amp; Forage
+                          </div>
+                          <p className="mt-0.5 text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                            {activeSeasonGuide.hatches.join(' · ')}
+                          </p>
+                        </div>
+                      )}
+                      {activeSeasonGuide.patterns.length > 0 && (
+                        <div>
+                          <div
+                            className="text-[10px] font-bold uppercase"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            Top Patterns
+                          </div>
+                          <ul
+                            className="mt-0.5 list-disc space-y-0.5 pl-4 text-[11px]"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            {activeSeasonGuide.patterns.map((pattern) => (
+                              <li key={pattern}>{pattern}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {activeSeasonGuide.note && (
+                        <p className="text-[11px] italic" style={{ color: 'var(--text-secondary)' }}>
+                          {activeSeasonGuide.note}
+                        </p>
+                      )}
+                    </div>
+                  ) : null}
                 </div>
 
                 <div className="rounded-lg p-2.5" style={{ backgroundColor: 'var(--bg-elevated)' }}>

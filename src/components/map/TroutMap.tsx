@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
-import { Crosshair, Minus, Plus } from 'lucide-react';
+import { Crosshair, LandPlot, Minus, Plus, ZoomIn } from 'lucide-react';
 import {
   BASEMAP_CONFIGS,
+  COUNTY_PARCEL_ENDPOINTS,
   DEFAULT_LAYER_VISIBILITY,
   FO200_REGULATIONS,
   GIS_GUARDRAILS,
@@ -10,11 +11,13 @@ import {
   MICHIGAN_BOUNDS,
   MICHIGAN_CENTER_LNGLAT,
   MICHIGAN_DEFAULT_VIEW,
+  MICHIGAN_ENDPOINTS,
   PROPERTY_PARCEL_COLORS,
   PUBLIC_LAND_COLORS,
   QUALITY_TIER_COLORS,
   WAYPOINT_CATEGORY_META,
 } from '../../config/michiganData';
+import { registerMapIcons, registerSingleMapIcon } from './mapIcons';
 import {
   registerOfflineTileProtocol,
   toCachedTileUrl,
@@ -46,6 +49,8 @@ export interface TroutMapProps {
   baseLayer: BaseLayerId;
   mapMode: MapMode;
   theme: ThemeMode;
+  zoom?: number;
+  activeCountySources?: string[];
   streams: GeoJsonFeatureCollection<StreamFeatureProperties>;
   publicLands: GeoJsonFeatureCollection<PublicLandProperties>;
   parcels?: GeoJsonFeatureCollection<PropertyParcelProperties>;
@@ -71,6 +76,7 @@ export interface TroutMapProps {
   onViewportChange: (bbox: BoundingBox, zoom: number) => void;
   onSelectStream: (stream: GeoJsonFeature<StreamFeatureProperties>) => void;
   onSelectProperty?: (property: PropertyParcelProperties, lngLat: [number, number]) => void;
+  onToggleLayer?: (key: keyof LayerVisibilityState) => void;
   onMapClickAction: (lngLat: [number, number]) => void;
   onOfflineBboxSelect: (bbox: BoundingBox) => void;
 }
@@ -307,6 +313,8 @@ export const TroutMap: React.FC<TroutMapProps> = ({
   baseLayer,
   mapMode,
   theme,
+  zoom: propZoom,
+  activeCountySources = [],
   streams,
   publicLands,
   parcels = EMPTY_PARCELS,
@@ -332,6 +340,7 @@ export const TroutMap: React.FC<TroutMapProps> = ({
   onViewportChange,
   onSelectStream,
   onSelectProperty,
+  onToggleLayer,
   onMapClickAction,
   onOfflineBboxSelect,
 }) => {
@@ -340,6 +349,10 @@ export const TroutMap: React.FC<TroutMapProps> = ({
   const mapLoadedRef = useRef(false);
   const [mapReady, setMapReady] = useState(false);
   const [locating, setLocating] = useState(false);
+  const [liveZoom, setLiveZoom] = useState<number>(propZoom ?? MICHIGAN_DEFAULT_VIEW.zoom);
+  const [parcelInteracted, setParcelInteracted] = useState(false);
+
+  const currentZoom = typeof propZoom === 'number' ? propZoom : liveZoom;
 
   // Refs for stable access inside map event listeners
   const mapModeRef = useRef(mapMode);
@@ -414,13 +427,15 @@ export const TroutMap: React.FC<TroutMapProps> = ({
 
     const emitViewport = () => {
       const bounds = map.getBounds();
+      const z = map.getZoom();
+      setLiveZoom(z);
       const bbox: BoundingBox = [
         bounds.getWest(),
         bounds.getSouth(),
         bounds.getEast(),
         bounds.getNorth(),
       ];
-      onViewportChangeRef.current(bbox, map.getZoom());
+      onViewportChangeRef.current(bbox, z);
     };
 
     const handleMoveEnd = () => {
@@ -433,16 +448,16 @@ export const TroutMap: React.FC<TroutMapProps> = ({
     const initLayersAndViewport = () => {
       if (mapLoadedRef.current) return;
       mapLoadedRef.current = true;
+      registerMapIcons(map);
       const vis = layerVisibilityRef.current;
 
-      // 1. Public Lands & Commercial Forest (STRICT ZOOM-11 GUARDRAIL!)
+      // 1. Public Lands & Commercial Forest (STRICT ZOOM-11 GUARDRAIL — active in ALL map modes!)
       map.addSource('public-lands', {
         type: 'geojson',
         data: EMPTY_FC,
       });
 
-      const showAnyPublic =
-        mapModeRef.current !== 'regulations' && (vis.publicLands || vis.commercialForest);
+      const showAnyPublic = vis.publicLands || vis.commercialForest;
 
       map.addLayer({
         id: 'public-lands-fill',
@@ -471,7 +486,12 @@ export const TroutMap: React.FC<TroutMapProps> = ({
             PUBLIC_LAND_COLORS.local_conservancy.fill,
             PUBLIC_LAND_COLORS.state_forest.fill,
           ],
-          'fill-opacity': mapModeRef.current === 'access' ? 0.28 : 0.14,
+          'fill-opacity':
+            mapModeRef.current === 'access'
+              ? 0.28
+              : mapModeRef.current === 'regulations'
+                ? 0.12
+                : 0.14,
         },
       });
 
@@ -501,7 +521,12 @@ export const TroutMap: React.FC<TroutMapProps> = ({
             PUBLIC_LAND_COLORS.state_forest.stroke,
           ],
           'line-width': 1.2,
-          'line-opacity': mapModeRef.current === 'access' ? 0.75 : 0.4,
+          'line-opacity':
+            mapModeRef.current === 'access'
+              ? 0.75
+              : mapModeRef.current === 'regulations'
+                ? 0.35
+                : 0.4,
         },
       });
 
@@ -513,14 +538,18 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         minzoom: GIS_GUARDRAILS.commercialForestMinZoom, // 11
         filter: ['==', ['get', 'category'], 'commercial_forest'],
         layout: {
-          visibility:
-            mapModeRef.current !== 'regulations' && vis.commercialForest ? 'visible' : 'none',
+          visibility: vis.commercialForest ? 'visible' : 'none',
         },
         paint: {
           'line-color': PUBLIC_LAND_COLORS.commercial_forest.stroke,
           'line-width': 1.6,
           'line-dasharray': [3, 2],
-          'line-opacity': mapModeRef.current === 'access' ? 0.85 : 0.55,
+          'line-opacity':
+            mapModeRef.current === 'access'
+              ? 0.85
+              : mapModeRef.current === 'regulations'
+                ? 0.45
+                : 0.55,
         },
       });
 
@@ -530,6 +559,9 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         source: 'public-lands',
         minzoom: GIS_GUARDRAILS.publicLandsMinZoom,
         filter: ['==', ['get', 'id'], ''],
+        layout: {
+          visibility: showAnyPublic ? 'visible' : 'none',
+        },
         paint: {
           'line-color': '#f59e0b',
           'line-width': 2.8,
@@ -537,7 +569,29 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         },
       });
 
-      // 1.5. Property Parcels (Z=1.5 above public-lands, below streams-casing; STRICT Z13+ GATE!)
+      // 1.4. Regrid Statewide Parcel Boundary Raster Overlay (100% of MI counties at Z15–Z17, overzooms to Z18+)
+      map.addSource('regrid-parcel-boundaries', {
+        type: 'raster',
+        tiles: [MICHIGAN_ENDPOINTS.regridParcelBoundaryTiles],
+        tileSize: 256,
+        minzoom: GIS_GUARDRAILS.regridParcelTilesMinZoom, // 15
+        maxzoom: GIS_GUARDRAILS.regridParcelTilesMaxZoom, // 17
+      });
+
+      map.addLayer({
+        id: 'regrid-parcel-boundaries-layer',
+        type: 'raster',
+        source: 'regrid-parcel-boundaries',
+        minzoom: GIS_GUARDRAILS.regridParcelTilesMinZoom, // 15
+        layout: {
+          visibility: vis.privateParcels ? 'visible' : 'none',
+        },
+        paint: {
+          'raster-opacity': 0.85,
+        },
+      });
+
+      // 1.5. Property Parcels (Z=1.5 above public-lands & Regrid lines, below streams-casing; STRICT Z13+ GATE!)
       map.addSource('property-parcels', {
         type: 'geojson',
         data: EMPTY_FC,
@@ -791,18 +845,20 @@ export const TroutMap: React.FC<TroutMapProps> = ({
       });
 
       map.addLayer({
-        id: 'boating-access-circles',
-        type: 'circle',
+        id: 'boating-access-symbols',
+        type: 'symbol',
         source: 'boating-access',
         layout: {
           visibility:
             mapModeRef.current !== 'regulations' && vis.boatingAccess ? 'visible' : 'none',
+          'icon-image': 'sym-boat-launch',
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 6, 0.55, 10, 0.78, 14, 0.96],
+          'icon-allow-overlap': ['step', ['zoom'], false, 10.5, true],
         },
         paint: {
-          'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 3.5, 11, 5.5, 15, 7.5],
-          'circle-color': '#16a34a',
-          'circle-stroke-color': '#ffffff',
-          'circle-stroke-width': 1.75,
+          'icon-opacity': vis.zoomFade
+            ? ['interpolate', ['linear'], ['zoom'], 7, 0.25, 10, 0.96]
+            : 1,
         },
       });
 
@@ -813,27 +869,29 @@ export const TroutMap: React.FC<TroutMapProps> = ({
       });
 
       map.addLayer({
-        id: 'crossings-circles',
-        type: 'circle',
+        id: 'crossings-symbols',
+        type: 'symbol',
         source: 'crossings',
         minzoom: GIS_GUARDRAILS.crossingsMinZoom, // 10.5
         layout: {
           visibility:
             mapModeRef.current !== 'regulations' && vis.crossings ? 'visible' : 'none',
-        },
-        paint: {
-          'circle-radius': ['interpolate', ['linear'], ['zoom'], 10.5, 4, 15, 6.5],
-          'circle-color': [
+          'icon-image': [
             'match',
             ['get', 'accessStatus'],
             'public',
-            '#16a34a',
+            'sym-crossing-public',
             'private',
-            '#dc2626',
-            '#d97706',
+            'sym-crossing-private',
+            'sym-crossing-unknown',
           ],
-          'circle-stroke-color': '#ffffff',
-          'circle-stroke-width': 1.5,
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 10.5, 0.65, 14, 0.9],
+          'icon-allow-overlap': ['step', ['zoom'], false, 12, true],
+        },
+        paint: {
+          'icon-opacity': vis.zoomFade
+            ? ['interpolate', ['linear'], ['zoom'], 10.5, 0.35, 12.2, 1]
+            : 1,
         },
       });
 
@@ -844,18 +902,20 @@ export const TroutMap: React.FC<TroutMapProps> = ({
       });
 
       map.addLayer({
-        id: 'trout-trails-circles',
-        type: 'circle',
+        id: 'trout-trails-symbols',
+        type: 'symbol',
         source: 'trout-trails',
         layout: {
           visibility:
             mapModeRef.current === 'guide' && vis.troutTrails ? 'visible' : 'none',
+          'icon-image': 'sym-trout-trail',
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 6, 0.58, 10, 0.8, 14, 0.98],
+          'icon-allow-overlap': true,
         },
         paint: {
-          'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 4, 11, 6.5, 15, 8],
-          'circle-color': '#d97706',
-          'circle-stroke-color': '#ffffff',
-          'circle-stroke-width': 1.75,
+          'icon-opacity': vis.zoomFade
+            ? ['interpolate', ['linear'], ['zoom'], 6.5, 0.25, 9.5, 1]
+            : 1,
         },
       });
 
@@ -883,24 +943,47 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         },
       });
 
+      map.addLayer({
+        id: 'cold-feeders-symbols',
+        type: 'symbol',
+        source: 'cold-feeders',
+        minzoom: 12.5,
+        layout: {
+          visibility: vis.coldFeedersAndDams ? 'visible' : 'none',
+          'symbol-placement': 'line',
+          'symbol-spacing': 280,
+          'icon-image': 'sym-cold-feeder',
+          'icon-size': 0.65,
+          'icon-allow-overlap': false,
+        },
+        paint: {
+          'icon-opacity': 0.92,
+        },
+      });
+
       map.addSource('wrd-dams', {
         type: 'geojson',
         data: EMPTY_FC,
       });
 
       map.addLayer({
-        id: 'wrd-dams-circles',
-        type: 'circle',
+        id: 'wrd-dams-symbols',
+        type: 'symbol',
         source: 'wrd-dams',
         minzoom: GIS_GUARDRAILS.publicLandsMinZoom,
         layout: {
           visibility: vis.coldFeedersAndDams ? 'visible' : 'none',
+          'icon-image': [
+            'case',
+            ['==', ['get', 'isTailwater'], true],
+            'sym-tailwater',
+            'sym-dam',
+          ],
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 11, 0.78, 14, 0.98],
+          'icon-allow-overlap': true,
         },
         paint: {
-          'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 5.5, 15, 8],
-          'circle-color': '#dc2626',
-          'circle-stroke-color': '#ffffff',
-          'circle-stroke-width': 2,
+          'icon-opacity': 1,
         },
       });
 
@@ -911,17 +994,22 @@ export const TroutMap: React.FC<TroutMapProps> = ({
       });
 
       map.addLayer({
-        id: 'fishing-shops-circles',
-        type: 'circle',
+        id: 'fishing-shops-symbols',
+        type: 'symbol',
         source: 'fishing-shops',
         layout: {
           visibility: vis.flyShops ? 'visible' : 'none',
+          'icon-image': [
+            'case',
+            ['==', ['get', 'shopType'], 'bait_tackle'],
+            'sym-bait-shop',
+            'sym-fly-shop',
+          ],
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 6, 0.56, 10, 0.8, 14, 0.98],
+          'icon-allow-overlap': true,
         },
         paint: {
-          'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 4, 11, 6.5, 15, 8.5],
-          'circle-color': '#c2410c',
-          'circle-stroke-color': '#ffffff',
-          'circle-stroke-width': 1.75,
+          'icon-opacity': 1,
         },
       });
 
@@ -932,22 +1020,22 @@ export const TroutMap: React.FC<TroutMapProps> = ({
       });
 
       map.addLayer({
-        id: 'usgs-gauges-circles',
-        type: 'circle',
+        id: 'usgs-gauges-symbols',
+        type: 'symbol',
         source: 'usgs-gauges',
         layout: {
           visibility: vis.gauges ? 'visible' : 'none',
-        },
-        paint: {
-          'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 3.5, 11, 5.5, 15, 7],
-          'circle-color': [
+          'icon-image': [
             'case',
             ['==', ['get', 'thermalStress'], true],
-            '#dc2626',
-            '#0284c7',
+            'sym-gauge-stress',
+            'sym-gauge',
           ],
-          'circle-stroke-color': '#ffffff',
-          'circle-stroke-width': 1.5,
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 6, 0.52, 10, 0.76, 14, 0.94],
+          'icon-allow-overlap': ['step', ['zoom'], false, 10.5, true],
+        },
+        paint: {
+          'icon-opacity': 1,
         },
       });
 
@@ -958,17 +1046,32 @@ export const TroutMap: React.FC<TroutMapProps> = ({
       });
 
       map.addLayer({
-        id: 'waypoints-circles',
-        type: 'circle',
+        id: 'waypoints-symbols',
+        type: 'symbol',
         source: 'waypoints',
         layout: {
           visibility: vis.waypoints ? 'visible' : 'none',
+          'icon-image': [
+            'match',
+            ['get', 'category'],
+            'Parking',
+            'sym-wp-parking',
+            'Access',
+            'sym-wp-access',
+            'Hatch Note',
+            'sym-wp-hatch',
+            'Fish Caught',
+            'sym-wp-fish',
+            'Hazard',
+            'sym-wp-hazard',
+            'sym-wp-access',
+          ],
+          'icon-anchor': 'bottom',
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 6, 0.65, 11, 0.88, 15, 1.05],
+          'icon-allow-overlap': true,
         },
         paint: {
-          'circle-radius': 7,
-          'circle-color': ['get', 'color'],
-          'circle-stroke-color': '#ffffff',
-          'circle-stroke-width': 2,
+          'icon-opacity': 1,
         },
       });
 
@@ -1063,6 +1166,11 @@ export const TroutMap: React.FC<TroutMapProps> = ({
       emitViewport();
     };
 
+    map.on('styleimagemissing', (e: { id?: string }) => {
+      if (e?.id) {
+        registerSingleMapIcon(map, e.id);
+      }
+    });
     map.on('style.load', initLayersAndViewport);
     map.on('load', initLayersAndViewport);
     if (typeof (map as { isStyleLoaded?: () => boolean }).isStyleLoaded === 'function' && map.isStyleLoaded()) {
@@ -1091,6 +1199,8 @@ export const TroutMap: React.FC<TroutMapProps> = ({
 
       if (!mapLoadedRef.current || !map.getLayer('streams-hit')) return;
       const hoverLayers = ['streams-hit', 'streams-main'];
+      if (map.getLayer('fishing-shops-symbols')) hoverLayers.push('fishing-shops-symbols');
+      if (map.getLayer('wrd-dams-symbols')) hoverLayers.push('wrd-dams-symbols');
       if (map.getLayer('property-parcels-fill')) hoverLayers.push('property-parcels-fill');
       if (map.getLayer('public-lands-fill')) hoverLayers.push('public-lands-fill');
 
@@ -1143,10 +1253,10 @@ export const TroutMap: React.FC<TroutMapProps> = ({
 
       if (!mapLoadedRef.current || !map.getLayer('streams-hit')) return;
 
-      // Priority 1b: Fly/Bait Shops & WRD Dams pins
+      // Priority 1b: Fly/Bait Shops & WRD Dams / Tailwater symbols
       const shopDamLayers: string[] = [];
-      if (map.getLayer('fishing-shops-circles')) shopDamLayers.push('fishing-shops-circles');
-      if (map.getLayer('wrd-dams-circles')) shopDamLayers.push('wrd-dams-circles');
+      if (map.getLayer('fishing-shops-symbols')) shopDamLayers.push('fishing-shops-symbols');
+      if (map.getLayer('wrd-dams-symbols')) shopDamLayers.push('wrd-dams-symbols');
       if (shopDamLayers.length > 0) {
         const poiHits = map.queryRenderedFeatures(
           [
@@ -1167,7 +1277,7 @@ export const TroutMap: React.FC<TroutMapProps> = ({
           const lng = Number(props.lng ?? clickLngLat[0]);
           const mapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
           let html = '';
-          if (hit.layer?.id === 'fishing-shops-circles') {
+          if (hit.layer?.id === 'fishing-shops-symbols') {
             html = `<div style="font-size:12px;max-width:230px;line-height:1.35">
               <div style="font-weight:800;color:#c2410c">${esc(props.name)}</div>
               <div style="font-size:11px;opacity:.8">${esc(props.city)} · ${esc(props.watershed)}</div>
@@ -1178,8 +1288,9 @@ export const TroutMap: React.FC<TroutMapProps> = ({
               </div>
             </div>`;
           } else {
+            const isTailwater = props.isTailwater === true || props.isTailwater === 'true';
             html = `<div style="font-size:12px;max-width:230px;line-height:1.35">
-              <div style="font-weight:800;color:#dc2626">${esc(props.name)}</div>
+              <div style="font-weight:800;color:${isTailwater ? '#0e7490' : '#dc2626'}">${esc(props.name)}${isTailwater ? ' (Tailwater)' : ''}</div>
               <div style="font-size:11px;opacity:.8">${esc(props.river)} · ${esc(props.county)} Co.</div>
               <div style="margin-top:4px;font-size:11px">Type: ${esc(props.damType)} · Tailwaters below dams often hold concentrated trout &amp; migratory fish.</div>
               <div style="margin-top:6px;font-weight:700;font-size:11px">
@@ -1313,9 +1424,8 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         }
       }
 
-      // Priority 4: Public Lands & Commercial Forest (Z11+ when visible)
+      // Priority 4: Public Lands & Commercial Forest (Z11+ when visible, active in ALL map modes)
       if (
-        mapModeRef.current !== 'regulations' &&
         (layerVisibilityRef.current.publicLands || layerVisibilityRef.current.commercialForest) &&
         map.getZoom() >= GIS_GUARDRAILS.publicLandsMinZoom &&
         map.getLayer('public-lands-fill')
@@ -1385,9 +1495,8 @@ export const TroutMap: React.FC<TroutMapProps> = ({
       );
     }
 
-    const showAnyPublic =
-      mapMode !== 'regulations' &&
-      (layerVisibility.publicLands || layerVisibility.commercialForest);
+    // Public Lands & CFA are active in ALL map modes (Guide, Access, Regulations) when toggled ON
+    const showAnyPublic = layerVisibility.publicLands || layerVisibility.commercialForest;
     const landVisibility = showAnyPublic ? 'visible' : 'none';
     const landFilter = buildPublicLandsFilterExpression(layerVisibility);
 
@@ -1397,7 +1506,7 @@ export const TroutMap: React.FC<TroutMapProps> = ({
       map.setPaintProperty(
         'public-lands-fill',
         'fill-opacity',
-        mapMode === 'access' ? 0.28 : 0.14,
+        mapMode === 'access' ? 0.28 : mapMode === 'regulations' ? 0.12 : 0.14,
       );
     }
     if (map.getLayer('public-lands-outline')) {
@@ -1410,27 +1519,30 @@ export const TroutMap: React.FC<TroutMapProps> = ({
       map.setPaintProperty(
         'public-lands-outline',
         'line-opacity',
-        mapMode === 'access' ? 0.75 : 0.4,
+        mapMode === 'access' ? 0.75 : mapMode === 'regulations' ? 0.35 : 0.4,
       );
     }
     if (map.getLayer('public-lands-cfa-outline')) {
       map.setLayoutProperty(
         'public-lands-cfa-outline',
         'visibility',
-        mapMode !== 'regulations' && layerVisibility.commercialForest ? 'visible' : 'none',
+        layerVisibility.commercialForest ? 'visible' : 'none',
       );
       map.setPaintProperty(
         'public-lands-cfa-outline',
         'line-opacity',
-        mapMode === 'access' ? 0.85 : 0.55,
+        mapMode === 'access' ? 0.85 : mapMode === 'regulations' ? 0.45 : 0.55,
       );
     }
     if (map.getLayer('public-lands-selected')) {
       map.setLayoutProperty('public-lands-selected', 'visibility', landVisibility);
     }
 
-    // Property parcels visibility
+    // Property parcels & Regrid statewide parcel lines visibility
     const parcelVis = layerVisibility.privateParcels ? 'visible' : 'none';
+    if (map.getLayer('regrid-parcel-boundaries-layer')) {
+      map.setLayoutProperty('regrid-parcel-boundaries-layer', 'visibility', parcelVis);
+    }
     if (map.getLayer('property-parcels-fill')) {
       map.setLayoutProperty('property-parcels-fill', 'visibility', parcelVis);
     }
@@ -1444,88 +1556,74 @@ export const TroutMap: React.FC<TroutMapProps> = ({
       map.setLayoutProperty('property-parcels-labels', 'visibility', parcelVis);
     }
 
-    // Overlays & Zoom Fade
+    // Overlays & Zoom Fade (symbol layers)
     const accessModeAllowed = mapMode !== 'regulations';
-    if (map.getLayer('boating-access-circles')) {
+    if (map.getLayer('boating-access-symbols')) {
       map.setLayoutProperty(
-        'boating-access-circles',
+        'boating-access-symbols',
         'visibility',
         accessModeAllowed && layerVisibility.boatingAccess ? 'visible' : 'none',
       );
       map.setPaintProperty(
-        'boating-access-circles',
-        'circle-opacity',
+        'boating-access-symbols',
+        'icon-opacity',
         layerVisibility.zoomFade
-          ? ['interpolate', ['linear'], ['zoom'], 7, 0.2, 10, 0.95]
-          : 1,
-      );
-      map.setPaintProperty(
-        'boating-access-circles',
-        'circle-stroke-opacity',
-        layerVisibility.zoomFade
-          ? ['interpolate', ['linear'], ['zoom'], 7, 0.2, 10, 1]
+          ? ['interpolate', ['linear'], ['zoom'], 7, 0.25, 10, 0.96]
           : 1,
       );
     }
-    if (map.getLayer('crossings-circles')) {
+    if (map.getLayer('crossings-symbols')) {
       map.setLayoutProperty(
-        'crossings-circles',
+        'crossings-symbols',
         'visibility',
         accessModeAllowed && layerVisibility.crossings ? 'visible' : 'none',
       );
       map.setPaintProperty(
-        'crossings-circles',
-        'circle-opacity',
-        layerVisibility.zoomFade
-          ? ['interpolate', ['linear'], ['zoom'], 10.5, 0.35, 12.2, 1]
-          : 1,
-      );
-      map.setPaintProperty(
-        'crossings-circles',
-        'circle-stroke-opacity',
+        'crossings-symbols',
+        'icon-opacity',
         layerVisibility.zoomFade
           ? ['interpolate', ['linear'], ['zoom'], 10.5, 0.35, 12.2, 1]
           : 1,
       );
     }
-    if (map.getLayer('trout-trails-circles')) {
+    if (map.getLayer('trout-trails-symbols')) {
       map.setLayoutProperty(
-        'trout-trails-circles',
+        'trout-trails-symbols',
         'visibility',
         mapMode === 'guide' && layerVisibility.troutTrails ? 'visible' : 'none',
       );
       map.setPaintProperty(
-        'trout-trails-circles',
-        'circle-opacity',
+        'trout-trails-symbols',
+        'icon-opacity',
         layerVisibility.zoomFade
-          ? ['interpolate', ['linear'], ['zoom'], 6.5, 0.2, 9.5, 1]
+          ? ['interpolate', ['linear'], ['zoom'], 6.5, 0.25, 9.5, 1]
           : 1,
       );
     }
-    if (map.getLayer('usgs-gauges-circles')) {
+    if (map.getLayer('usgs-gauges-symbols')) {
       map.setLayoutProperty(
-        'usgs-gauges-circles',
+        'usgs-gauges-symbols',
         'visibility',
         layerVisibility.gauges ? 'visible' : 'none',
       );
     }
-    if (map.getLayer('waypoints-circles')) {
+    if (map.getLayer('waypoints-symbols')) {
       map.setLayoutProperty(
-        'waypoints-circles',
+        'waypoints-symbols',
         'visibility',
         layerVisibility.waypoints ? 'visible' : 'none',
       );
     }
-    if (map.getLayer('fishing-shops-circles')) {
+    if (map.getLayer('fishing-shops-symbols')) {
       map.setLayoutProperty(
-        'fishing-shops-circles',
+        'fishing-shops-symbols',
         'visibility',
         layerVisibility.flyShops ? 'visible' : 'none',
       );
     }
-    if (map.getLayer('wrd-dams-circles')) {
+    if (map.getLayer('wrd-dams-symbols')) {
       map.setLayoutProperty(
-        'wrd-dams-circles',
+        'wrd-dams-symbols',
         'visibility',
         layerVisibility.coldFeedersAndDams ? 'visible' : 'none',
       );
@@ -1533,6 +1631,13 @@ export const TroutMap: React.FC<TroutMapProps> = ({
     if (map.getLayer('cold-feeders-line')) {
       map.setLayoutProperty(
         'cold-feeders-line',
+        'visibility',
+        layerVisibility.coldFeedersAndDams ? 'visible' : 'none',
+      );
+    }
+    if (map.getLayer('cold-feeders-symbols')) {
+      map.setLayoutProperty(
+        'cold-feeders-symbols',
         'visibility',
         layerVisibility.coldFeedersAndDams ? 'visible' : 'none',
       );
@@ -1772,6 +1877,73 @@ export const TroutMap: React.FC<TroutMapProps> = ({
     );
   };
 
+  const handleZoomToLevel = (targetZoom: number) => {
+    const map = mapRef.current;
+    if (!map) return;
+    const center = typeof map.getCenter === 'function' ? map.getCenter() : null;
+    map.flyTo({
+      center: center ? [center.lng, center.lat] : MICHIGAN_CENTER_LNGLAT,
+      zoom: targetZoom,
+      duration: 600,
+    });
+  };
+
+  const handleToggleParcels = () => {
+    setParcelInteracted(true);
+    onToggleLayer?.('privateParcels');
+  };
+
+  const showParcelStatusPill =
+    layerVisibility.privateParcels &&
+    !dropWaypointMode &&
+    !offlineSelectMode &&
+    (currentZoom >= 11 || parcelInteracted);
+
+  const parcelStatusInfo = (() => {
+    if (currentZoom < GIS_GUARDRAILS.dnrParcelDetailMinZoom) {
+      return {
+        text: 'Parcels ON · Zoom to Z13.5+ to view lines',
+        actionLabel: 'Zoom',
+        actionZoom: 14.5,
+      };
+    }
+    if (currentZoom < GIS_GUARDRAILS.countyParcelsMinZoom) {
+      return {
+        text: 'DNR Parcels active · Zoom to Z13.5+ for county parcels',
+        actionLabel: 'Zoom',
+        actionZoom: 14.5,
+      };
+    }
+    if (activeCountySources.length > 0) {
+      const hasAnyOwnerName = activeCountySources.some((countyName) =>
+        COUNTY_PARCEL_ENDPOINTS.some(
+          (cfg) => cfg.county === countyName && cfg.hasOwnerName
+        )
+      );
+      return {
+        text: `Parcels: ${activeCountySources.join(', ')} + DNR · ${
+          hasAnyOwnerName
+            ? 'Tap parcel for owner'
+            : 'Tap parcel for boundary/ID details'
+        }`,
+        actionLabel: null,
+        actionZoom: null,
+      };
+    }
+    if (currentZoom < GIS_GUARDRAILS.regridParcelTilesMinZoom) {
+      return {
+        text: 'DNR Parcels active · Zoom to Z15+ for statewide lines',
+        actionLabel: 'Z15',
+        actionZoom: 15.2,
+      };
+    }
+    return {
+      text: 'Statewide parcel lines (Regrid) + DNR · County owner names N/A here',
+      actionLabel: null,
+      actionZoom: null,
+    };
+  })();
+
   return (
     <div className="relative h-full w-full">
       <div
@@ -1794,15 +1966,72 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         </div>
       )}
 
+      {/* Compact On-Map Parcel Coverage Status Pill */}
+      {showParcelStatusPill && (
+        <div
+          id="parcel-status-pill"
+          role="status"
+          className="field-panel-solid fixed top-[var(--header-drawer-top,5.5rem)] left-1/2 z-20 flex max-w-[calc(100vw-6rem)] -translate-x-1/2 items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-bold shadow-xs"
+          style={{
+            borderColor: 'var(--parcel-private-stroke)',
+            color: 'var(--text-primary)',
+          }}
+        >
+          <LandPlot
+            className="h-3.5 w-3.5 shrink-0"
+            style={{ color: 'var(--parcel-private-stroke)' }}
+            aria-hidden="true"
+          />
+          <span className="truncate">{parcelStatusInfo.text}</span>
+          {parcelStatusInfo.actionLabel && parcelStatusInfo.actionZoom !== null && (
+            <button
+              id="parcel-status-zoom-btn"
+              type="button"
+              onClick={() => handleZoomToLevel(parcelStatusInfo.actionZoom!)}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold text-white transition-opacity hover:opacity-90"
+              style={{ backgroundColor: 'var(--accent-danger-solid)' }}
+            >
+              <ZoomIn className="h-3 w-3" />
+              {parcelStatusInfo.actionLabel}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Bottom-Right Map Navigation Controls (shifts clear of BottomNavBar on mobile & right drawers on desktop) */}
       <div
         id="map-nav-controls"
-        className={`fixed z-20 flex flex-col gap-1.5 transition-all ${
+        className={`fixed z-20 flex flex-col items-end gap-1.5 transition-all ${
           rightDrawerOpen
             ? 'top-[var(--header-drawer-top,5.5rem)] right-3 bottom-auto sm:top-auto sm:right-[452px] sm:bottom-3'
             : 'right-3 bottom-[72px] sm:bottom-3'
         }`}
       >
+        <button
+          id="quick-toggle-parcels-btn"
+          type="button"
+          aria-pressed={layerVisibility.privateParcels}
+          onClick={handleToggleParcels}
+          title={
+            layerVisibility.privateParcels
+              ? 'Property Parcels ON — tap to hide parcel boundaries'
+              : 'Property Parcels OFF — tap to show parcel boundaries'
+          }
+          className="field-panel-solid flex min-h-[38px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-extrabold shadow-xs transition-colors"
+          style={{
+            borderColor: layerVisibility.privateParcels
+              ? 'var(--parcel-private-stroke)'
+              : 'var(--border-subtle)',
+            backgroundColor: layerVisibility.privateParcels
+              ? 'var(--accent-danger-solid)'
+              : 'var(--bg-surface-solid)',
+            color: layerVisibility.privateParcels ? '#ffffff' : 'var(--text-primary)',
+          }}
+        >
+          <LandPlot className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Parcels</span>
+        </button>
+
         <div className="field-panel-solid flex flex-col overflow-hidden rounded-xl">
           <button
             id="map-zoom-in-btn"

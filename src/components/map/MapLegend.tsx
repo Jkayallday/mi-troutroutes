@@ -6,6 +6,7 @@ import {
   QUALITY_TIER_COLORS,
 } from '../../config/michiganData';
 import type { MapMode, RegulationCode, ThemeMode } from '../../types/trout';
+import { MapSymbolSvg } from './mapIcons';
 
 export interface MapLegendProps {
   mapMode: MapMode;
@@ -48,11 +49,11 @@ const STATIC_LEGEND_DEFS: Record<string, LegendDefinition> = {
   },
   parcel_line: {
     title: 'Property Parcel Line (Z13+)',
-    body: 'Tax parcel boundaries (DNR LOTS at Z13+ & county parcels at Z13.5+). Tap any parcel to inspect owner and public/private status.',
+    body: 'Tax parcel boundaries (DNR LOTS at Z13+, 31 county GIS layers at Z13.5+, and Regrid statewide parcel lines at Z15+). Tap any county or DNR parcel to inspect owner and public/private status.',
   },
   usgs_gauge: {
     title: 'USGS Stream Gauge',
-    body: 'Live U.S. Geological Survey monitoring station reporting real-time river flow (CFS), gage height (ft), water temperature (°F), and 7-day trends.',
+    body: 'Live U.S. Geological Survey monitoring station reporting real-time river flow (CFS), gage height (ft), water temperature (°F), and 7-day trends. Turns red when water hits thermal stress (≥68°F).',
   },
   access_public_corridor: {
     title: 'Public Access Stream Corridor',
@@ -80,7 +81,27 @@ const STATIC_LEGEND_DEFS: Record<string, LegendDefinition> = {
   },
   crossings: {
     title: 'Road & Trail Stream Crossings (Z10.5+)',
-    body: 'Bridge and culvert crossings from the Great Lakes Stream Crossing Inventory. Check adjacent land ownership before stepping off public right-of-way.',
+    body: 'Bridge and culvert crossings from the Great Lakes Stream Crossing Inventory (green = public, red = private, amber = check). Stay within legal road right-of-way.',
+  },
+  dams: {
+    title: 'EGLE Dams & Weirs (Z11+)',
+    body: 'Michigan EGLE Water Resources Division dam structures — important upstream migration barriers and seasonal holding zones.',
+  },
+  tailwaters: {
+    title: 'Tailwater Dams (Z11+)',
+    body: 'Hydroelectric and major Michigan trout tailwater dams (e.g., Mio, Foote, Tippy, Hodenpyl, Croton, Hardy, Rockford) where cold, oxygenated releases concentrate trout and migratory fish.',
+  },
+  fishing_shops: {
+    title: 'Fly & Bait Shops',
+    body: 'Local Michigan fly shops, outfitters (hook badge), and bait & tackle shops (bobber badge) for current hatch reports, flies, and river conditions.',
+  },
+  cold_feeders: {
+    title: 'Coldwater Feeders & Springs (Z11+)',
+    body: 'Unlisted Michigan coldwater and cold-transitional feeder creeks that inject cold spring water into mainstem trout rivers during summer heat.',
+  },
+  waypoints: {
+    title: 'Saved Waypoints',
+    body: 'Your personal field pins saved locally in IndexedDB (Parking, Access, Hatch Note, Fish Caught, Hazard) with 1-tap GPX export.',
   },
 };
 
@@ -379,10 +400,7 @@ export const MapLegend: React.FC<MapLegendProps> = ({
                       activeDefKey === 'usgs_gauge' ? 'var(--bg-elevated)' : 'transparent',
                   }}
                 >
-                  <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-full border border-white"
-                    style={{ backgroundColor: '#0284c7' }}
-                  />
+                  <MapSymbolSvg symbol="sym-gauge" size={14} />
                   <span>USGS Gauge</span>
                 </button>
               </div>
@@ -513,10 +531,7 @@ export const MapLegend: React.FC<MapLegendProps> = ({
                       activeDefKey === 'dnr_boat_launch' ? 'var(--bg-elevated)' : 'transparent',
                   }}
                 >
-                  <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-full border border-white"
-                    style={{ backgroundColor: '#16a34a' }}
-                  />
+                  <MapSymbolSvg symbol="sym-boat-launch" size={14} />
                   <span>DNR Boat Launch</span>
                 </button>
               </div>
@@ -530,7 +545,7 @@ export const MapLegend: React.FC<MapLegendProps> = ({
                     activeDefKey === 'crossings' ? 'var(--bg-elevated)' : 'transparent',
                 }}
               >
-                <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-amber-500" />
+                <MapSymbolSvg symbol="sym-crossing-public" size={14} />
                 <span>Crossings Z10.5+ · Public/CFA Z11+ · Parcels Z13+</span>
               </button>
             </div>
@@ -566,6 +581,47 @@ export const MapLegend: React.FC<MapLegendProps> = ({
               })}
             </div>
           )}
+
+          {/* Shared Map POI Symbols */}
+          <div
+            className="space-y-1 border-t pt-2"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            <div
+              className="text-[10px] font-extrabold tracking-wider uppercase"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Map Symbols
+            </div>
+            <div className="grid grid-cols-2 gap-1 text-[11px]">
+              {(
+                [
+                  { key: 'dams', label: 'Dams', symbol: 'sym-dam' },
+                  { key: 'tailwaters', label: 'Tailwaters', symbol: 'sym-tailwater' },
+                  { key: 'fishing_shops', label: 'Fly & Bait Shops', symbol: 'sym-fly-shop' },
+                  { key: 'usgs_gauge', label: 'USGS Gauge', symbol: 'sym-gauge' },
+                  { key: 'dnr_boat_launch', label: 'Boat Launch', symbol: 'sym-boat-launch' },
+                  { key: 'crossings', label: 'Crossings', symbol: 'sym-crossing-public' },
+                  { key: 'cold_feeders', label: 'Cold Feeders', symbol: 'sym-cold-feeder' },
+                  { key: 'waypoints', label: 'Waypoints', symbol: 'sym-wp-access' },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  {...triggerDef(item.key)}
+                  className="flex items-center gap-1.5 rounded-md px-1 py-0.5 text-left"
+                  style={{
+                    backgroundColor:
+                      activeDefKey === item.key ? 'var(--bg-elevated)' : 'transparent',
+                  }}
+                >
+                  <MapSymbolSvg symbol={item.symbol} size={15} />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
 
           {activeDefinition ? (
             <div

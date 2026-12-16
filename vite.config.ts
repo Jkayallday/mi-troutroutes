@@ -165,13 +165,24 @@ export default defineConfig({
           },
           {
             urlPattern:
-              /^https:\/\/(services\.arcgis\.com|gis\.kentcountymi\.gov|gis\.miottawa\.org|gis\.emmetcounty\.org|services6\.arcgis\.com|services9\.arcgis\.com)\/.*/i,
+              /^https:\/\/(services[0-9]?\.arcgis\.com|gis\.kentcountymi\.gov|gis\.miottawa\.org|gis\.emmetcounty\.org|gis\.kalcounty\.com|gis\.battlecreekmi\.gov|gis\.allegancounty\.org|gisservices\.oakgov\.com)\/.*/i,
             handler: 'StaleWhileRevalidate',
             options: {
               cacheName: 'mi-property-parcels-cache',
               expiration: {
-                maxEntries: 150,
+                maxEntries: 250,
                 maxAgeSeconds: 60 * 60 * 24 * 14,
+              },
+            },
+          },
+          {
+            urlPattern: /^https:\/\/tiles\.arcgis\.com\/.*/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'regrid-parcel-tiles-cache',
+              expiration: {
+                maxEntries: 1500,
+                maxAgeSeconds: 60 * 60 * 24 * 30,
               },
             },
           },

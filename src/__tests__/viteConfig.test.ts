@@ -100,6 +100,64 @@ describe('vite.config.ts Workbox PWA and /api/usgs dev/preview proxy config', ()
     expect(glyphsRule?.handler).toBe('CacheFirst');
     expect(glyphsRule?.options?.cacheName).toBe('maplibre-glyphs-cache');
 
+    // runtimeCaching covers Regrid statewide parcel boundary tiles (Z15-Z17)
+    const regridRule = wb.runtimeCaching?.find(
+      (r) =>
+        r.urlPattern instanceof RegExp &&
+        r.urlPattern.test(
+          'https://tiles.arcgis.com/tiles/KzeiCaQsMoeCfoCq/arcgis/rest/services/Regrid_Nationwide_Parcel_Boundaries_v1/MapServer/tile/15/11912/8578',
+        ),
+    );
+    expect(regridRule).toBeDefined();
+    expect(regridRule?.handler).toBe('CacheFirst');
+    expect(regridRule?.options?.cacheName).toBe('regrid-parcel-tiles-cache');
+
+    // runtimeCaching covers live-verified MI county parcel domains & AGOL services[0-9]?.arcgis.com
+    const parcelRule = wb.runtimeCaching?.find(
+      (r) => r.options?.cacheName === 'mi-property-parcels-cache',
+    );
+    expect(parcelRule).toBeDefined();
+    expect(parcelRule?.handler).toBe('StaleWhileRevalidate');
+    expect(parcelRule?.urlPattern).toBeInstanceOf(RegExp);
+
+    const parcelSampleUrls = [
+      // Existing county GIS hosts
+      'https://gis.kentcountymi.gov/arcgis/rest/services/Parcels/MapServer/0/query',
+      'https://gis.miottawa.org/arcgis/rest/services/Parcels/MapServer/0/query',
+      'https://gis.emmetcounty.org/arcgis/rest/services/Parcels/MapServer/0/query',
+      // Newly verified M3 county GIS hosts
+      'https://gis.kalcounty.com/server/rest/services/Hosted/Parcels_2026_Labels/FeatureServer/0/query',
+      'https://gis.battlecreekmi.gov/mapping/rest/services/Basemap/MapServer/11/query',
+      'https://gis.allegancounty.org/server/rest/services/Hosted/ParcelViewer_ParcelLayer_August2024/FeatureServer/3/query',
+      'https://gisservices.oakgov.com/arcgis/rest/services/Enterprise/EnterpriseOpenParcelDataMapService/MapServer/1/query',
+      // AGOL hosted MI county parcel FeatureServers across services[0-9]?.arcgis.com
+      'https://services.arcgis.com/i0SsdDzLI3mLGmPR/arcgis/rest/services/Parcels_PublicViewer_View/FeatureServer/14/query',
+      'https://services1.arcgis.com/4ezfu5dIwH83BUNL/arcgis/rest/services/Washtenaw_County_Parcel_Data/FeatureServer/0/query',
+      'https://services2.arcgis.com/OHynDFZ1SVDsGFwm/arcgis/rest/services/BranchCountyParcels/FeatureServer/191/query',
+      'https://services3.arcgis.com/fOViEAUKl91t9cT6/arcgis/rest/services/Parcels/FeatureServer/0/query',
+      'https://services5.arcgis.com/lcdRo4JSOTVu3FMR/arcgis/rest/services/Benzie_County_Parcels/FeatureServer/1/query',
+      'https://services6.arcgis.com/pcT1Mx8rlQHDmzpy/arcgis/rest/services/PivotPointParcelsNewaygo/FeatureServer/0/query',
+      'https://services7.arcgis.com/fxYnXhgYKUlZqDAy/arcgis/rest/services/Leelanau_Parcels_2024/FeatureServer/0/query',
+      'https://services8.arcgis.com/FmKMwUEmDSC75SQm/arcgis/rest/services/OsceolaCountyParcels_view20240111/FeatureServer/0/query',
+      'https://services9.arcgis.com/i2awudUyJK8gxxEe/arcgis/rest/services/Ionia_County_Tax_Parcels/FeatureServer/0/query',
+    ];
+    for (const url of parcelSampleUrls) {
+      expect((parcelRule!.urlPattern as RegExp).test(url), `expected parcel rule to match ${url}`).toBe(
+        true,
+      );
+    }
+
+    // Preserve mi-gis-api-cache NetworkFirst precedence for MI DNR / EGLE / USFS
+    const gisApiRule = wb.runtimeCaching?.find(
+      (r) =>
+        r.urlPattern instanceof RegExp &&
+        r.urlPattern.test(
+          'https://services3.arcgis.com/Jdnp1TjADvSDxMAX/arcgis/rest/services/DesignatedTroutStreams/FeatureServer/0/query',
+        ),
+    );
+    expect(gisApiRule?.handler).toBe('NetworkFirst');
+    expect(gisApiRule?.options?.cacheName).toBe('mi-gis-api-cache');
+
     // usgs-clean-proxy mounts on BOTH dev and preview servers
     const flatPlugins = (loaded.default.plugins ?? []).flat();
     const proxyPlugin = flatPlugins.find((p) => p?.name === 'usgs-clean-proxy');
