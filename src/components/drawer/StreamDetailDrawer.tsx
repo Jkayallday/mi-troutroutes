@@ -34,7 +34,12 @@ import type {
   UsgsGaugeReading,
   UsgsGaugeTrend,
 } from '../../types/trout';
+import {
+  getStreamFieldGuide,
+  scoreAccessPointTier,
+} from '../../config/michiganFieldGuide';
 import { getReadableTextOnHex } from '../../utils/colorContrast';
+import { getSolunarSnapshot } from '../../utils/solunar';
 import { Sparkline } from './Sparkline';
 
 export interface StreamDetailDrawerProps {
@@ -958,6 +963,182 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
           )}
         </section>
 
+        {/* Michigan Field & Fly Guide + Solunar Moon Phase */}
+        {(() => {
+          const guide = getStreamFieldGuide(p, gauge);
+          const solunar = getSolunarSnapshot();
+          return (
+            <section
+              id="drawer-field-guide"
+              aria-labelledby="drawer-guide-heading"
+              className="space-y-3 rounded-xl border p-3.5"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3
+                  id="drawer-guide-heading"
+                  className="flex items-center gap-1.5 text-xs font-extrabold tracking-wider uppercase"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <Fish className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+                  Michigan Field &amp; Fly Guide
+                </h3>
+                <span
+                  className="rounded-full px-2 py-0.5 text-[10px] font-bold"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  {solunar.phaseEmoji} {solunar.phaseName} ({solunar.illuminationPct}%)
+                </span>
+              </div>
+
+              <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                {guide.summary}
+              </p>
+
+              {guide.tempVerdict && (
+                <div
+                  className="rounded-lg border px-2.5 py-2 text-xs font-semibold"
+                  style={{
+                    borderColor:
+                      guide.tempVerdict.tone === 'stress'
+                        ? 'var(--accent-danger-solid)'
+                        : guide.tempVerdict.tone === 'prime'
+                          ? 'var(--accent-primary-solid)'
+                          : 'var(--accent-amber-solid)',
+                    backgroundColor: 'var(--bg-elevated)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  {guide.tempVerdict.label}
+                </div>
+              )}
+
+              {/* Solunar & Moon Phase Bite Window */}
+              <div
+                className="rounded-lg p-2.5 text-xs"
+                style={{ backgroundColor: 'var(--bg-elevated)' }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                    {solunar.phaseEmoji} Moon &amp; Solunar Bite: {solunar.biteRating}
+                  </span>
+                  <span className="text-[11px] font-semibold" style={{ color: 'var(--accent-primary)' }}>
+                    {solunar.bestTimes}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  {solunar.biteNote}
+                </p>
+              </div>
+
+              {/* Wading / Boat Access & Prime Spots */}
+              <div className="grid grid-cols-1 gap-2 text-xs">
+                <div className="rounded-lg p-2.5" style={{ backgroundColor: 'var(--bg-elevated)' }}>
+                  <div className="text-[10px] font-extrabold uppercase" style={{ color: 'var(--text-muted)' }}>
+                    Wade / Bank / Boat Style
+                  </div>
+                  <p className="mt-0.5 font-medium" style={{ color: 'var(--text-primary)' }}>
+                    {guide.accessStyle}
+                  </p>
+                </div>
+                <div className="rounded-lg p-2.5" style={{ backgroundColor: 'var(--bg-elevated)' }}>
+                  <div className="text-[10px] font-extrabold uppercase" style={{ color: 'var(--text-muted)' }}>
+                    Prime Holding Water &amp; Reaches
+                  </div>
+                  <p className="mt-0.5 font-medium" style={{ color: 'var(--text-primary)' }}>
+                    {guide.primeLocations}
+                  </p>
+                </div>
+              </div>
+
+              {/* Target Species Breakdown */}
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-extrabold uppercase" style={{ color: 'var(--text-muted)' }}>
+                  Target Species, Peak Dates &amp; Ideal Temps
+                </div>
+                <div className="space-y-1.5">
+                  {guide.species.map((sp) => (
+                    <div
+                      key={sp.species}
+                      className="rounded-lg border p-2 text-xs"
+                      style={{
+                        borderColor: 'var(--border-subtle)',
+                        backgroundColor: 'var(--bg-elevated)',
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                          {sp.species}
+                        </span>
+                        <span
+                          className="rounded-full px-2 py-0.5 text-[10px] font-bold text-white"
+                          style={{
+                            backgroundColor:
+                              sp.likelihood === 'Primary'
+                                ? '#15803d'
+                                : sp.likelihood === 'Seasonal'
+                                  ? '#0369a1'
+                                  : '#64748b',
+                          }}
+                        >
+                          {sp.likelihood} · {sp.idealTempF}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                        <strong>Dates:</strong> {sp.bestDates} · <strong>Best Time:</strong> {sp.bestTimeOfDay}
+                      </div>
+                      <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        <strong>Where:</strong> {sp.holdingWater}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Flies & Bait / Lures */}
+              <div className="space-y-1.5 text-xs">
+                <div className="rounded-lg p-2.5" style={{ backgroundColor: 'var(--bg-elevated)' }}>
+                  <div className="text-[10px] font-extrabold uppercase" style={{ color: 'var(--text-muted)' }}>
+                    Top Flies &amp; Hatch Patterns
+                  </div>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px]" style={{ color: 'var(--text-primary)' }}>
+                    {guide.topFlies.map((f) => (
+                      <li key={f}>{f}</li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="rounded-lg p-2.5" style={{ backgroundColor: 'var(--bg-elevated)' }}>
+                  <div className="text-[10px] font-extrabold uppercase" style={{ color: 'var(--text-muted)' }}>
+                    {guide.isFliesOnly ? 'Gear Restriction Notice' : 'Top Baits & Lures (Where Legal)'}
+                  </div>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px]" style={{ color: 'var(--text-primary)' }}>
+                    {guide.topBaitsOrLures.map((b) => (
+                      <li key={b}>{b}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+
+              {/* Hidden Coldwater Feeders Tip */}
+              <div
+                className="rounded-lg border px-2.5 py-2 text-[11px]"
+                style={{
+                  borderColor: 'var(--accent-river)',
+                  backgroundColor: 'var(--bg-elevated)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <strong style={{ color: 'var(--text-primary)' }}>Hidden Spots &amp; Cold Feeders: </strong>
+                {guide.hiddenSpotTip}
+              </div>
+            </section>
+          );
+        })()}
+
         {/* Nearby Access & Crossings */}
         <section
           aria-labelledby="drawer-access-heading"
@@ -970,7 +1151,7 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
             style={{ color: 'var(--text-primary)' }}
           >
             <Anchor className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
-            Nearby Access &amp; Crossings (within 8 mi)
+            Nearby Access &amp; Crossings (Ranked by Likelihood)
           </h3>
 
           {nearbyAccessItems.length === 0 ? (
@@ -983,6 +1164,46 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
               {nearbyAccessItems.map((item) => {
                 const googleUrl = `https://www.google.com/maps/dir/?api=1&destination=${item.lat},${item.lng}`;
                 const appleUrl = `https://maps.apple.com/?daddr=${item.lat},${item.lng}`;
+                const tier =
+                  item.kind === 'boating'
+                    ? scoreAccessPointTier({
+                        kind: 'launch',
+                        distanceMiles: item.distanceMi,
+                        data: {
+                          id: item.id,
+                          name: item.name,
+                          waterbody: '',
+                          basType: item.subtitle,
+                          description: '',
+                          rampCode: null,
+                          rampLabel: item.subtitle,
+                          recPassportRequired: Boolean(item.recPassportRequired),
+                          lat: item.lat,
+                          lng: item.lng,
+                        },
+                      })
+                    : scoreAccessPointTier({
+                        kind: 'crossing',
+                        distanceMiles: item.distanceMi,
+                        data: {
+                          id: item.id,
+                          streamName: '',
+                          crossingName: item.name,
+                          accessStatus:
+                            item.accessTag === 'Public'
+                              ? 'public'
+                              : item.accessTag === 'Private'
+                                ? 'private'
+                                : 'unknown',
+                          adjacentLandowner: item.subtitle,
+                          managingDivision: '',
+                          roadSurface: '',
+                          roadType: '',
+                          passability: '',
+                          lat: item.lat,
+                          lng: item.lng,
+                        },
+                      });
                 const tagColor =
                   item.accessTag === 'Public'
                     ? '#15803d'
@@ -1000,12 +1221,24 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
-                          {item.name}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className="rounded px-1.5 py-0.5 text-[10px] font-extrabold text-white"
+                            style={{ backgroundColor: tier.badgeColor }}
+                            title={tier.reason}
+                          >
+                            {tier.tier} · {tier.label}
+                          </span>
+                          <span className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                            {item.name}
+                          </span>
                         </div>
                         <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                           {item.subtitle}
                           {item.recPassportRequired ? ' · Rec Passport' : ''}
+                        </div>
+                        <div className="mt-0.5 text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                          {tier.reason}
                         </div>
                       </div>
                       <div className="flex shrink-0 flex-col items-end gap-1">

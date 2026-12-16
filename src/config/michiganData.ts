@@ -71,6 +71,12 @@ export const MICHIGAN_ENDPOINTS = {
     'https://services.arcgis.com/v01gqwM5QqNysAAi/arcgis/rest/services/Fee_Managers_PADUS/FeatureServer/0',
   huc8Watersheds:
     'https://gisagoegle.state.mi.us/arcgis/rest/services/EGLE/MiEnviro/FeatureServer/47',
+  /** Official Michigan EGLE Water Resources Division Dams (tailwaters & spillways). */
+  wrdDams:
+    'https://gisagoegle.state.mi.us/arcgis/rest/services/EGLE/MiEnviro/FeatureServer/0',
+  /** Official Michigan EGLE Cold / Cold-Transitional Streams (unlisted coldwater feeders & headwaters). */
+  coldwaterStreams:
+    'https://gisagoegle.state.mi.us/arcgis/rest/services/EGLE/MiEnviro/FeatureServer/1',
   usgsInstantaneousValues: 'https://waterservices.usgs.gov/nwis/iv/',
   usgsDailyValues: 'https://waterservices.usgs.gov/nwis/dv/',
   /** Modern USGS Water Data OGC API (CORS-enabled) — primary 7-day trend source. */
@@ -534,6 +540,8 @@ export const DEFAULT_LAYER_VISIBILITY: LayerVisibilityState = {
   crossings: true,
   troutTrails: true,
   waypoints: true,
+  flyShops: true,
+  coldFeedersAndDams: false,
   zoomFade: true,
 };
 

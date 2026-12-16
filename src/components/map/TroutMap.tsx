@@ -24,6 +24,9 @@ import type {
   BaseLayerId,
   BoatingAccessProperties,
   BoundingBox,
+  ColdwaterFeederProperties,
+  DamPointProperties,
+  FishingShopProperties,
   GeoJsonFeature,
   GeoJsonFeatureCollection,
   LayerVisibilityState,
@@ -49,6 +52,9 @@ export interface TroutMapProps {
   boatingAccess: GeoJsonFeatureCollection<BoatingAccessProperties>;
   crossings: GeoJsonFeatureCollection<StreamCrossingProperties>;
   troutTrails: GeoJsonFeatureCollection<TroutTrailPointProperties>;
+  fishingShops?: GeoJsonFeatureCollection<FishingShopProperties>;
+  dams?: GeoJsonFeatureCollection<DamPointProperties>;
+  coldFeeders?: GeoJsonFeatureCollection<ColdwaterFeederProperties>;
   gauges: UsgsGaugeReading[];
   waypoints: WaypointRecord[];
   selectedStreamId: string | null;
@@ -307,6 +313,9 @@ export const TroutMap: React.FC<TroutMapProps> = ({
   boatingAccess,
   crossings,
   troutTrails,
+  fishingShops,
+  dams,
+  coldFeeders,
   gauges,
   waypoints,
   selectedStreamId,
@@ -850,6 +859,72 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         },
       });
 
+      // 5b. EGLE Coldwater Feeders & WRD Dams (zoom >= 11, hidden by default until toggled)
+      map.addSource('cold-feeders', {
+        type: 'geojson',
+        data: EMPTY_FC,
+      });
+
+      map.addLayer({
+        id: 'cold-feeders-line',
+        type: 'line',
+        source: 'cold-feeders',
+        minzoom: GIS_GUARDRAILS.publicLandsMinZoom,
+        layout: {
+          visibility: vis.coldFeedersAndDams ? 'visible' : 'none',
+          'line-cap': 'round',
+          'line-join': 'round',
+        },
+        paint: {
+          'line-color': '#06b6d4',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1.5, 14, 2.8],
+          'line-dasharray': [2, 2],
+          'line-opacity': 0.85,
+        },
+      });
+
+      map.addSource('wrd-dams', {
+        type: 'geojson',
+        data: EMPTY_FC,
+      });
+
+      map.addLayer({
+        id: 'wrd-dams-circles',
+        type: 'circle',
+        source: 'wrd-dams',
+        minzoom: GIS_GUARDRAILS.publicLandsMinZoom,
+        layout: {
+          visibility: vis.coldFeedersAndDams ? 'visible' : 'none',
+        },
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 5.5, 15, 8],
+          'circle-color': '#dc2626',
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 2,
+        },
+      });
+
+      // 5c. Michigan Fly & Bait Shops
+      map.addSource('fishing-shops', {
+        type: 'geojson',
+        data: EMPTY_FC,
+      });
+
+      map.addLayer({
+        id: 'fishing-shops-circles',
+        type: 'circle',
+        source: 'fishing-shops',
+        layout: {
+          visibility: vis.flyShops ? 'visible' : 'none',
+        },
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 4, 11, 6.5, 15, 8.5],
+          'circle-color': '#c2410c',
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 1.75,
+        },
+      });
+
       // 6. USGS Gauges
       map.addSource('usgs-gauges', {
         type: 'geojson',
@@ -1067,6 +1142,58 @@ export const TroutMap: React.FC<TroutMapProps> = ({
       }
 
       if (!mapLoadedRef.current || !map.getLayer('streams-hit')) return;
+
+      // Priority 1b: Fly/Bait Shops & WRD Dams pins
+      const shopDamLayers: string[] = [];
+      if (map.getLayer('fishing-shops-circles')) shopDamLayers.push('fishing-shops-circles');
+      if (map.getLayer('wrd-dams-circles')) shopDamLayers.push('wrd-dams-circles');
+      if (shopDamLayers.length > 0) {
+        const poiHits = map.queryRenderedFeatures(
+          [
+            [e.point.x - 10, e.point.y - 10],
+            [e.point.x + 10, e.point.y + 10],
+          ],
+          { layers: shopDamLayers },
+        );
+        if (poiHits.length > 0) {
+          const hit = poiHits[0];
+          const props = (hit.properties ?? {}) as Record<string, unknown>;
+          const esc = (v: unknown) =>
+            String(v ?? '')
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;');
+          const lat = Number(props.lat ?? clickLngLat[1]);
+          const lng = Number(props.lng ?? clickLngLat[0]);
+          const mapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
+          let html = '';
+          if (hit.layer?.id === 'fishing-shops-circles') {
+            html = `<div style="font-size:12px;max-width:230px;line-height:1.35">
+              <div style="font-weight:800;color:#c2410c">${esc(props.name)}</div>
+              <div style="font-size:11px;opacity:.8">${esc(props.city)} · ${esc(props.watershed)}</div>
+              <div style="margin-top:4px;font-size:11px">${esc(props.notes)}</div>
+              <div style="margin-top:6px;display:flex;gap:8px;font-weight:700;font-size:11px">
+                <a href="${mapsUrl}" target="_blank" rel="noopener noreferrer" style="color:#0369a1">Directions</a>
+                ${props.phone ? `<span>${esc(props.phone)}</span>` : ''}
+              </div>
+            </div>`;
+          } else {
+            html = `<div style="font-size:12px;max-width:230px;line-height:1.35">
+              <div style="font-weight:800;color:#dc2626">${esc(props.name)}</div>
+              <div style="font-size:11px;opacity:.8">${esc(props.river)} · ${esc(props.county)} Co.</div>
+              <div style="margin-top:4px;font-size:11px">Type: ${esc(props.damType)} · Tailwaters below dams often hold concentrated trout &amp; migratory fish.</div>
+              <div style="margin-top:6px;font-weight:700;font-size:11px">
+                <a href="${mapsUrl}" target="_blank" rel="noopener noreferrer" style="color:#0369a1">Directions</a>
+              </div>
+            </div>`;
+          }
+          new maplibregl.Popup({ closeButton: true, maxWidth: '250px' })
+            .setLngLat([lng, lat])
+            .setHTML(html)
+            .addTo(map);
+          return;
+        }
+      }
 
       // Priority 2: Trout Streams (±12px tolerance)
       const tolerance = 12;
@@ -1389,6 +1516,27 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         layerVisibility.waypoints ? 'visible' : 'none',
       );
     }
+    if (map.getLayer('fishing-shops-circles')) {
+      map.setLayoutProperty(
+        'fishing-shops-circles',
+        'visibility',
+        layerVisibility.flyShops ? 'visible' : 'none',
+      );
+    }
+    if (map.getLayer('wrd-dams-circles')) {
+      map.setLayoutProperty(
+        'wrd-dams-circles',
+        'visibility',
+        layerVisibility.coldFeedersAndDams ? 'visible' : 'none',
+      );
+    }
+    if (map.getLayer('cold-feeders-line')) {
+      map.setLayoutProperty(
+        'cold-feeders-line',
+        'visibility',
+        layerVisibility.coldFeedersAndDams ? 'visible' : 'none',
+      );
+    }
   }, [mapMode, theme, layerVisibility, mapReady]);
 
   // Update casing, parcel outlines & label contrast for Light/Dark theme
@@ -1483,6 +1631,30 @@ export const TroutMap: React.FC<TroutMapProps> = ({
       troutTrails as unknown as GeoJSON.GeoJSON,
     );
   }, [troutTrails, mapReady]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoadedRef.current) return;
+    (map.getSource('fishing-shops') as maplibregl.GeoJSONSource | undefined)?.setData(
+      (fishingShops ?? EMPTY_FC) as unknown as GeoJSON.GeoJSON,
+    );
+  }, [fishingShops, mapReady]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoadedRef.current) return;
+    (map.getSource('wrd-dams') as maplibregl.GeoJSONSource | undefined)?.setData(
+      (dams ?? EMPTY_FC) as unknown as GeoJSON.GeoJSON,
+    );
+  }, [dams, mapReady]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoadedRef.current) return;
+    (map.getSource('cold-feeders') as maplibregl.GeoJSONSource | undefined)?.setData(
+      (coldFeeders ?? EMPTY_FC) as unknown as GeoJSON.GeoJSON,
+    );
+  }, [coldFeeders, mapReady]);
 
   useEffect(() => {
     const map = mapRef.current;

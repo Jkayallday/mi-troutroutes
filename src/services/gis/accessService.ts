@@ -41,10 +41,14 @@ interface EglePublicLandRawProps {
   SiteId?: string | null;
   SiteName?: string | null;
   Ownership?: string | null;
+  OwnershipDetail?: string | null;
   Manager?: string | null;
+  ManagerDetail?: string | null;
   ManagementDescription?: string | null;
+  ProtectionMechanism?: string | null;
   PublicAccess?: string | null;
   Acres?: number | null;
+  Comments?: string | null;
 }
 
 interface UsfsSurfaceOwnershipRawProps {
@@ -229,7 +233,60 @@ function formatRampLabel(rampCode: number | null): string {
   return 'Public Access';
 }
 
-function normalizeEglePublicLands(
+const EXCLUDED_EASEMENT_PATTERN =
+  /\b(farm\s+service\s+agency|fmha|fsa\s+interest|nrcs|wetland\s+reserve|wrp|wre|conservation\s+easement|farmland\s+preservation|pa\s*116|golf\s+course)\b/i;
+
+const EXCLUDED_MDARD_PATTERN =
+  /\b(dept\.?\s+of\s+agriculture|department\s+of\s+agriculture|mdard)\b/i;
+
+const EXCLUDED_MECHANISM_PATTERN = /\b(easement|lease|agreement)\b/i;
+
+/**
+ * Returns true if an EGLE MiEnviro/16 Conservation Lands record is actually a
+ * private conservation / wetland / farmland easement (e.g. USDA FSA/FmHA
+ * wetland easements or MDARD PA 116 farmland easements) that is NOT open to
+ * public fishing access.
+ */
+export function isExcludedPrivateEasement(props: EglePublicLandRawProps): boolean {
+  const ownership = cleanStr(props.Ownership).toLowerCase();
+  const publicAccess = cleanStr(props.PublicAccess).toLowerCase();
+  const mechanism = cleanStr(props.ProtectionMechanism);
+
+  if (
+    ownership === 'private' ||
+    publicAccess === 'closed' ||
+    publicAccess === 'restricted' ||
+    publicAccess === 'no'
+  ) {
+    return true;
+  }
+
+  if (mechanism && EXCLUDED_MECHANISM_PATTERN.test(mechanism)) {
+    return true;
+  }
+
+  const combined = [
+    cleanStr(props.SiteName),
+    cleanStr(props.OwnershipDetail),
+    cleanStr(props.ManagerDetail),
+    cleanStr(props.ManagementDescription),
+    cleanStr(props.Comments),
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  if (EXCLUDED_EASEMENT_PATTERN.test(combined)) {
+    return true;
+  }
+
+  if (EXCLUDED_MDARD_PATTERN.test(combined)) {
+    return true;
+  }
+
+  return false;
+}
+
+export function normalizeEglePublicLands(
   raw: GeoJsonFeatureCollection<EglePublicLandRawProps>
 ): GeoJsonFeature<PublicLandProperties>[] {
   const features: GeoJsonFeature<PublicLandProperties>[] = [];
@@ -239,10 +296,7 @@ function normalizeEglePublicLands(
     const ownership = cleanStr(props.Ownership);
     const publicAccess = cleanStr(props.PublicAccess);
 
-    if (
-      ownership.toLowerCase() === 'private' ||
-      publicAccess.toLowerCase() === 'closed'
-    ) {
+    if (isExcludedPrivateEasement(props)) {
       continue;
     }
 
@@ -653,7 +707,7 @@ export async function loadPublicLandsForViewport(
         {
           where: "Ownership <> 'Private' AND PublicAccess <> 'Closed'",
           outFields:
-            'OBJECTID,SiteId,SiteName,Ownership,Manager,ManagementDescription,PublicAccess,Acres',
+            'OBJECTID,SiteId,SiteName,Ownership,OwnershipDetail,Manager,ManagerDetail,ManagementDescription,ProtectionMechanism,PublicAccess,Acres,Comments',
           maxAllowableOffset: simplificationOffset,
           maxRecords: 1000,
           signal: options.signal,

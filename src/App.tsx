@@ -60,10 +60,17 @@ import {
   generateWaypointsJson,
   triggerTextDownload,
 } from './utils/gpx';
+import {
+  getMichiganFishingShopsGeoJson,
+  loadColdFeedersAndDamsForViewport,
+} from './services/gis/coldwaterAndShopsService';
 import type {
   BaseLayerId,
   BoatingAccessProperties,
   BoundingBox,
+  ColdwaterFeederProperties,
+  DamPointProperties,
+  FishingShopProperties,
   GeoJsonFeature,
   GeoJsonFeatureCollection,
   LayerVisibilityState,
@@ -168,6 +175,20 @@ export function App(): React.ReactElement {
   const [crossings, setCrossings] = useState<GeoJsonFeatureCollection<StreamCrossingProperties>>(EMPTY_CROSSINGS);
   const [troutTrails, setTroutTrails] = useState<GeoJsonFeatureCollection<TroutTrailPointProperties>>(EMPTY_TRAILS);
   const [gauges, setGauges] = useState<UsgsGaugeReading[]>([]);
+  const fishingShops = useMemo<GeoJsonFeatureCollection<FishingShopProperties>>(
+    () => getMichiganFishingShopsGeoJson(),
+    [],
+  );
+  const [dams, setDams] = useState<GeoJsonFeatureCollection<DamPointProperties>>({
+    type: 'FeatureCollection',
+    features: [],
+  });
+  const [coldFeeders, setColdFeeders] = useState<
+    GeoJsonFeatureCollection<ColdwaterFeederProperties>
+  >({
+    type: 'FeatureCollection',
+    features: [],
+  });
 
   const [gisFallback, setGisFallback] = useState(false);
   const [usgsFallback, setUsgsFallback] = useState(false);
@@ -488,6 +509,40 @@ export function App(): React.ReactElement {
       effectiveOffline,
     );
   }, [effectiveOffline, loadViewportLayers]);
+
+  // Fetch EGLE Dams & Coldwater Feeders strictly when enabled and at zoom >= 11
+  useEffect(() => {
+    if (
+      !layerVisibility.coldFeedersAndDams ||
+      zoom < GIS_GUARDRAILS.publicLandsMinZoom ||
+      effectiveOffline
+    ) {
+      setDams({ type: 'FeatureCollection', features: [] });
+      setColdFeeders({ type: 'FeatureCollection', features: [] });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void loadColdFeedersAndDamsForViewport(viewportBbox, zoom, {
+        signal: controller.signal,
+        forceOffline: effectiveOffline,
+      })
+        .then((res) => {
+          if (controller.signal.aborted) return;
+          setDams(res.dams);
+          setColdFeeders(res.coldFeeders);
+        })
+        .catch(() => {
+          // Non-blocking optional overlay
+        });
+    }, GIS_GUARDRAILS.bboxDebounceMs);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [layerVisibility.coldFeedersAndDams, viewportBbox, zoom, effectiveOffline]);
 
   // Trigger parcel load when user toggles Property Parcels ON while already at zoom >= 13
   const prevParcelsToggleRef = useRef(layerVisibility.privateParcels);
@@ -980,6 +1035,9 @@ export function App(): React.ReactElement {
         boatingAccess={boatingAccess}
         crossings={crossings}
         troutTrails={troutTrails}
+        fishingShops={fishingShops}
+        dams={dams}
+        coldFeeders={coldFeeders}
         gauges={gauges}
         waypoints={waypoints}
         selectedStreamId={selectedStream?.properties.id ?? null}
@@ -1079,6 +1137,8 @@ export function App(): React.ReactElement {
         totalCount={streams.features.length}
         theme={theme}
         onFlyTo={handleFlyTo}
+        layerVisibility={layerVisibility}
+        onChangeLayerVisibility={setLayerVisibility}
       />
 
       <StreamDetailDrawer

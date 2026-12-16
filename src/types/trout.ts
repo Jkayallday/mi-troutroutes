@@ -152,7 +152,41 @@ export interface LayerVisibilityState {
   crossings: boolean;
   troutTrails: boolean;
   waypoints: boolean;
+  flyShops: boolean;
+  coldFeedersAndDams: boolean;
   zoomFade: boolean;
+}
+
+export interface DamPointProperties {
+  id: string;
+  name: string;
+  river: string;
+  county: string;
+  damType: string;
+  owner: string;
+  purpose: string;
+  lat: number;
+  lng: number;
+}
+
+export interface ColdwaterFeederProperties {
+  id: string;
+  reachCode: string;
+  gradient: string;
+  reachType: string;
+}
+
+export interface FishingShopProperties {
+  id: string;
+  name: string;
+  shopType: 'fly_shop' | 'bait_tackle' | 'outfitter';
+  city: string;
+  watershed: string;
+  phone: string;
+  website: string;
+  notes: string;
+  lat: number;
+  lng: number;
 }
 
 export interface BoatingAccessProperties {

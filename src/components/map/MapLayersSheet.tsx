@@ -507,6 +507,23 @@ export const MapLayersSheet: React.FC<MapLayersSheetProps> = ({
               checked={layerVisibility.waypoints}
               onToggle={() => toggle('waypoints')}
             />
+            <ToggleRow
+              id="layer-toggle-fly-shops"
+              label="Fly & Bait Shops"
+              subtitle="Michigan fly shops, outfitters & bait stores"
+              icon={<MapPin className="h-4 w-4 shrink-0" style={{ color: '#c2410c' }} />}
+              checked={layerVisibility.flyShops}
+              onToggle={() => toggle('flyShops')}
+            />
+            <ToggleRow
+              id="layer-toggle-cold-dams"
+              label="Dams & Cold Feeders"
+              subtitle="EGLE dams (tailwaters) & unlisted coldwater feeder creeks"
+              badge="Z11+"
+              icon={<Sparkles className="h-4 w-4 shrink-0" style={{ color: '#0284c7' }} />}
+              checked={layerVisibility.coldFeedersAndDams}
+              onToggle={() => toggle('coldFeedersAndDams')}
+            />
           </div>
         </section>
       </div>

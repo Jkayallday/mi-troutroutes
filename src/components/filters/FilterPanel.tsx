@@ -10,8 +10,17 @@ import {
   Trees,
   X,
 } from 'lucide-react';
-import { FO200_REGULATIONS, MICHIGAN_QUICK_HUBS } from '../../config/michiganData';
-import type { RegulationCode, StreamFilterState, ThemeMode } from '../../types/trout';
+import {
+  DEFAULT_LAYER_VISIBILITY,
+  FO200_REGULATIONS,
+  MICHIGAN_QUICK_HUBS,
+} from '../../config/michiganData';
+import type {
+  LayerVisibilityState,
+  RegulationCode,
+  StreamFilterState,
+  ThemeMode,
+} from '../../types/trout';
 import { getReadableTextOnHex } from '../../utils/colorContrast';
 
 export interface FilterPanelProps {
@@ -23,6 +32,8 @@ export interface FilterPanelProps {
   totalCount: number;
   theme?: ThemeMode;
   onFlyTo?: (lat: number, lng: number, zoom?: number) => void;
+  layerVisibility?: LayerVisibilityState;
+  onChangeLayerVisibility?: (next: LayerVisibilityState) => void;
 }
 
 interface NormalizedHub {
@@ -96,6 +107,8 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
   totalCount,
   theme = 'light',
   onFlyTo,
+  layerVisibility,
+  onChangeLayerVisibility,
 }) => {
   const [gpsStatus, setGpsStatus] = useState<'idle' | 'locating' | 'denied'>('idle');
   const [gpsMessage, setGpsMessage] = useState<string | null>(null);
@@ -535,6 +548,101 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
             </div>
           </div>
         </section>
+
+        {/* Map Overlays / Declutter Toggles */}
+        {layerVisibility && onChangeLayerVisibility && (
+          <section aria-labelledby="filter-overlays-heading" className="space-y-2 border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
+            <div className="flex items-center justify-between">
+              <h3
+                id="filter-overlays-heading"
+                className="text-xs font-extrabold tracking-wider uppercase"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                Map Overlays (Declutter)
+              </h3>
+              <div className="flex items-center gap-1.5">
+                <button
+                  id="filter-declutter-pins-btn"
+                  type="button"
+                  onClick={() =>
+                    onChangeLayerVisibility({
+                      ...layerVisibility,
+                      boatingAccess: false,
+                      crossings: false,
+                      gauges: false,
+                      troutTrails: false,
+                      flyShops: false,
+                      coldFeedersAndDams: false,
+                    })
+                  }
+                  className="rounded-md border px-2 py-0.5 text-[11px] font-bold"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-elevated)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  Hide Pins
+                </button>
+                <button
+                  id="filter-reset-overlays-btn"
+                  type="button"
+                  onClick={() => onChangeLayerVisibility({ ...DEFAULT_LAYER_VISIBILITY })}
+                  className="rounded-md border px-2 py-0.5 text-[11px] font-bold"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-elevated)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  Defaults
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  { key: 'boatingAccess', label: 'Boat Launches' },
+                  { key: 'crossings', label: 'Access Crossings' },
+                  { key: 'gauges', label: 'USGS Gauges' },
+                  { key: 'publicLands', label: 'Public Lands' },
+                  { key: 'commercialForest', label: 'CFA Foot Access' },
+                  { key: 'privateParcels', label: 'Property Parcels' },
+                  { key: 'flyShops', label: 'Fly & Bait Shops' },
+                  { key: 'coldFeedersAndDams', label: 'Dams & Feeders' },
+                  { key: 'troutTrails', label: 'Trout Trails' },
+                  { key: 'waypoints', label: 'My Waypoints' },
+                ] as Array<{ key: keyof LayerVisibilityState; label: string }>
+              ).map(({ key, label }) => {
+                const active = Boolean(layerVisibility[key]);
+                return (
+                  <button
+                    key={key}
+                    id={`filter-overlay-${key}`}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      onChangeLayerVisibility({
+                        ...layerVisibility,
+                        [key]: !active,
+                      })
+                    }
+                    className="flex min-h-[34px] items-center justify-between gap-1.5 rounded-lg border px-2.5 py-1 text-left text-xs font-semibold transition-colors"
+                    style={{
+                      borderColor: active ? 'var(--accent-primary-solid)' : 'var(--border-subtle)',
+                      backgroundColor: active ? 'var(--accent-primary-solid)' : 'var(--bg-elevated)',
+                      color: active ? '#ffffff' : 'var(--text-secondary)',
+                    }}
+                  >
+                    <span className="truncate">{label}</span>
+                    {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
       </div>
     </aside>
   );
