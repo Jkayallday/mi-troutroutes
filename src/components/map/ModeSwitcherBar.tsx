@@ -228,7 +228,7 @@ export const ModeSwitcherBar: React.FC<ModeSwitcherBarProps> = ({
       <div className="field-panel pointer-events-auto rounded-2xl px-2 py-1.5 sm:px-3">
         <div className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap sm:gap-2">
           {/* Compact Brand */}
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="order-1 flex shrink-0 items-center gap-1.5">
             <div
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-white shadow-xs"
               style={{ backgroundColor: 'var(--accent-primary-solid)' }}
@@ -245,7 +245,7 @@ export const ModeSwitcherBar: React.FC<ModeSwitcherBarProps> = ({
           </div>
 
           {/* Search Input + Dropdown (with Quick Hubs when focused & empty) */}
-          <div className="relative min-w-[140px] flex-1 sm:max-w-xs md:max-w-sm">
+          <div className="order-2 relative min-w-[120px] flex-1 sm:max-w-xs md:max-w-sm">
             <Search
               className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2"
               style={{ color: 'var(--text-muted)' }}
@@ -400,7 +400,7 @@ export const ModeSwitcherBar: React.FC<ModeSwitcherBarProps> = ({
           <div
             role="group"
             aria-label="Map Mode"
-            className="inline-flex shrink-0 rounded-xl border p-0.5"
+            className="order-4 inline-flex shrink-0 rounded-xl border p-0.5 sm:order-3"
             style={{
               borderColor: 'var(--border-subtle)',
               backgroundColor: 'var(--bg-elevated)',
@@ -431,7 +431,7 @@ export const ModeSwitcherBar: React.FC<ModeSwitcherBarProps> = ({
           <div
             role="group"
             aria-label="Base Map Layer"
-            className="inline-flex shrink-0 rounded-xl border p-0.5"
+            className="order-5 inline-flex shrink-0 rounded-xl border p-0.5 sm:order-4"
             style={{
               borderColor: 'var(--border-subtle)',
               backgroundColor: 'var(--bg-elevated)',
@@ -459,7 +459,7 @@ export const ModeSwitcherBar: React.FC<ModeSwitcherBarProps> = ({
           </div>
 
           {/* Right Status Controls: Online/Offline + Theme */}
-          <div className="ml-auto flex shrink-0 items-center gap-1">
+          <div className="order-3 flex shrink-0 items-center gap-1 sm:order-5 sm:ml-auto">
             <button
               id="offline-mode-toggle"
               type="button"

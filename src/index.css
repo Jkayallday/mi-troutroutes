@@ -129,12 +129,14 @@ body,
   font-weight: 700 !important;
   border-radius: 0 0 4px 4px;
   padding: 1px 6px !important;
-  margin-bottom: 66px !important;
+  margin-bottom: 118px !important;
+  margin-left: 12px !important;
 }
 
 @media (min-width: 640px) {
   .maplibregl-ctrl-scale {
-    margin-bottom: 52px !important;
+    margin-bottom: 58px !important;
+    margin-left: 12px !important;
   }
 }
 
