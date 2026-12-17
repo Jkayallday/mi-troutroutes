@@ -28,6 +28,7 @@ import type {
   BoatingAccessProperties,
   GeoJsonFeature,
   GeoJsonFeatureCollection,
+  MultiSpeciesFilterState,
   StreamCrossingProperties,
   StreamFeatureProperties,
   ThemeMode,
@@ -41,6 +42,11 @@ import {
   scoreAccessPointTier,
   type FishingSeason,
 } from '../../config/michiganFieldGuide';
+import {
+  ALL_MULTI_SPECIES,
+  getRiverMultiSpeciesGuide,
+  MULTI_SPECIES_META,
+} from '../../config/michiganMultiSpecies';
 import { getReadableTextOnHex } from '../../utils/colorContrast';
 import { getSolunarSnapshot } from '../../utils/solunar';
 import { Sparkline } from './Sparkline';
@@ -55,6 +61,7 @@ export interface StreamDetailDrawerProps {
   boatingAccess: GeoJsonFeatureCollection<BoatingAccessProperties>;
   crossings: GeoJsonFeatureCollection<StreamCrossingProperties>;
   troutTrails?: GeoJsonFeatureCollection<TroutTrailPointProperties>;
+  multiSpeciesFilter?: MultiSpeciesFilterState;
   onClose: () => void;
   onDropWaypoint: (stream: GeoJsonFeature<StreamFeatureProperties>, coords: [number, number]) => void;
   onDownloadStreamOffline?: (stream: GeoJsonFeature<StreamFeatureProperties>) => void;
@@ -129,6 +136,7 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
   boatingAccess,
   crossings,
   troutTrails,
+  multiSpeciesFilter,
   onClose,
   onDropWaypoint,
   onDownloadStreamOffline,
@@ -139,6 +147,13 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
     typeof window === 'undefined' ? true : window.innerWidth >= 640,
   );
   const [activeSeason, setActiveSeason] = useState<FishingSeason>(() => getCurrentFishingSeason());
+  const [showMultiSpecies, setShowMultiSpecies] = useState<boolean>(
+    () => Boolean(multiSpeciesFilter?.enabled),
+  );
+
+  useEffect(() => {
+    setShowMultiSpecies(Boolean(multiSpeciesFilter?.enabled));
+  }, [multiSpeciesFilter?.enabled]);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.innerWidth < 640) {
@@ -1290,6 +1305,124 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
                 <strong style={{ color: 'var(--text-primary)' }}>Hidden Spots &amp; Cold Feeders: </strong>
                 {guide.hiddenSpotTip}
               </div>
+            </section>
+          );
+        })()}
+
+        {/* Bonus Multi-Species River Guide (Pike, Bass, Catfish, Perch & Crappie) */}
+        {(() => {
+          const selectedIds =
+            multiSpeciesFilter?.enabled && multiSpeciesFilter.species.length > 0
+              ? multiSpeciesFilter.species
+              : ALL_MULTI_SPECIES;
+          const msGuide = getRiverMultiSpeciesGuide(p, selectedIds);
+          return (
+            <section
+              id="drawer-multispecies-guide"
+              aria-labelledby="drawer-multispecies-heading"
+              className="space-y-2.5 rounded-xl border p-3.5"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <button
+                id="drawer-multispecies-toggle"
+                type="button"
+                aria-expanded={showMultiSpecies}
+                onClick={() => setShowMultiSpecies((prev) => !prev)}
+                className="flex w-full items-center justify-between gap-2 text-left"
+              >
+                <div className="min-w-0">
+                  <h3
+                    id="drawer-multispecies-heading"
+                    className="flex flex-wrap items-center gap-1.5 text-xs font-extrabold tracking-wider uppercase"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    <Fish className="h-4 w-4 shrink-0" style={{ color: '#0f766e' }} />
+                    <span>Multi-Species Guide (Pike · Bass · Catfish · Panfish)</span>
+                  </h3>
+                  <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    {msGuide.isTrophyPikeWater
+                      ? '★ Trophy Pike Water · Tap to view species, baits & rigs'
+                      : `${msGuide.speciesProfiles.length} bonus species on this river · Tap to expand`}
+                  </p>
+                </div>
+                {showMultiSpecies ? (
+                  <ChevronUp className="h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                ) : (
+                  <ChevronDown className="h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                )}
+              </button>
+
+              {showMultiSpecies && (
+                <div className="space-y-2.5 pt-1">
+                  <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    {msGuide.riverContext}
+                  </p>
+
+                  {msGuide.isTrophyPikeWater && msGuide.trophyPikeNote && (
+                    <div
+                      className="rounded-lg border px-2.5 py-2 text-xs font-bold"
+                      style={{
+                        borderColor: '#15803d',
+                        backgroundColor: '#14532d',
+                        color: '#fef08a',
+                      }}
+                    >
+                      ★ Trophy Northern Pike Water: {msGuide.trophyPikeNote}
+                    </div>
+                  )}
+
+                  {msGuide.speciesProfiles.length === 0 ? (
+                    <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                      None of the currently toggled bonus species are common in this reach. Toggle additional species in Filters to view more.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {msGuide.speciesProfiles.map((sp) => {
+                        const meta = MULTI_SPECIES_META[sp.species];
+                        const badgeBg = theme === 'dark' ? meta.darkColor : meta.color;
+                        return (
+                          <div
+                            key={sp.species}
+                            className="rounded-lg border p-2.5 text-xs space-y-1"
+                            style={{
+                              borderColor: 'var(--border-subtle)',
+                              backgroundColor: 'var(--bg-elevated)',
+                            }}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <span className="font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                                {meta.label}
+                              </span>
+                              <span
+                                className="rounded-full px-2 py-0.5 text-[10px] font-bold"
+                                style={{
+                                  backgroundColor: badgeBg,
+                                  color: getReadableTextOnHex(badgeBg),
+                                }}
+                              >
+                                {sp.abundance} · {sp.bestMonths}
+                              </span>
+                            </div>
+                            <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                              <strong>Best Places:</strong> {sp.bestLocations}
+                            </div>
+                            <div className="text-[11px]" style={{ color: 'var(--text-primary)' }}>
+                              <strong>Baits &amp; Lures:</strong> {sp.baitsAndLures}
+                            </div>
+                            <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                              <strong>Recommended Rig:</strong> {sp.recommendedRig}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    {msGuide.sourceNote}
+                  </p>
+                </div>
+              )}
             </section>
           );
         })()}

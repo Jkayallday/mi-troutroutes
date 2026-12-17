@@ -156,6 +156,7 @@ describe('Milestone M2 — Property Ownership Config, GIS Adapters & Dexie v2 Ca
         waypoints: true,
         flyShops: true,
         coldFeedersAndDams: false,
+        multiSpeciesHotspots: false,
         zoomFade: true,
       });
     });

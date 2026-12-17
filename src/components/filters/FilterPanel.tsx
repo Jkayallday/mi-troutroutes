@@ -15,8 +15,14 @@ import {
   FO200_REGULATIONS,
   MICHIGAN_QUICK_HUBS,
 } from '../../config/michiganData';
+import {
+  ALL_MULTI_SPECIES,
+  MULTI_SPECIES_META,
+} from '../../config/michiganMultiSpecies';
 import type {
   LayerVisibilityState,
+  MultiSpeciesFilterState,
+  MultiSpeciesId,
   RegulationCode,
   StreamFilterState,
   ThemeMode,
@@ -34,6 +40,8 @@ export interface FilterPanelProps {
   onFlyTo?: (lat: number, lng: number, zoom?: number) => void;
   layerVisibility?: LayerVisibilityState;
   onChangeLayerVisibility?: (next: LayerVisibilityState) => void;
+  multiSpeciesFilter?: MultiSpeciesFilterState;
+  onChangeMultiSpeciesFilter?: (next: MultiSpeciesFilterState) => void;
 }
 
 interface NormalizedHub {
@@ -109,6 +117,8 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
   onFlyTo,
   layerVisibility,
   onChangeLayerVisibility,
+  multiSpeciesFilter,
+  onChangeMultiSpeciesFilter,
 }) => {
   const [gpsStatus, setGpsStatus] = useState<'idle' | 'locating' | 'denied'>('idle');
   const [gpsMessage, setGpsMessage] = useState<string | null>(null);
@@ -548,6 +558,128 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
             </div>
           </div>
         </section>
+
+        {/* Multi-Species Bonus Mode (Pike, Bass, Catfish, Perch, Crappie) */}
+        {multiSpeciesFilter && onChangeMultiSpeciesFilter && (
+          <section
+            id="filter-multispecies-section"
+            aria-labelledby="filter-multispecies-heading"
+            className="space-y-2 border-t pt-3"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3
+                  id="filter-multispecies-heading"
+                  className="text-xs font-extrabold tracking-wider uppercase"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  Multi-Species Bonus Mode
+                </h3>
+                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Trout stays primary — toggle bonus river species &amp; trophy pike spots
+                </p>
+              </div>
+              <button
+                id="filter-multispecies-toggle"
+                type="button"
+                aria-pressed={multiSpeciesFilter.enabled}
+                onClick={() => {
+                  const nextEnabled = !multiSpeciesFilter.enabled;
+                  onChangeMultiSpeciesFilter({
+                    ...multiSpeciesFilter,
+                    enabled: nextEnabled,
+                  });
+                  if (layerVisibility && onChangeLayerVisibility) {
+                    onChangeLayerVisibility({
+                      ...layerVisibility,
+                      multiSpeciesHotspots: nextEnabled,
+                    });
+                  }
+                }}
+                className="shrink-0 rounded-lg border px-2.5 py-1 text-xs font-extrabold transition-colors"
+                style={{
+                  borderColor: multiSpeciesFilter.enabled
+                    ? 'var(--accent-primary-solid)'
+                    : 'var(--border-subtle)',
+                  backgroundColor: multiSpeciesFilter.enabled
+                    ? 'var(--accent-primary-solid)'
+                    : 'var(--bg-elevated)',
+                  color: multiSpeciesFilter.enabled ? '#ffffff' : 'var(--text-primary)',
+                }}
+              >
+                {multiSpeciesFilter.enabled ? 'ON' : 'OFF'}
+              </button>
+            </div>
+
+            {multiSpeciesFilter.enabled && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Bonus Fish Species">
+                  {ALL_MULTI_SPECIES.map((spId: MultiSpeciesId) => {
+                    const meta = MULTI_SPECIES_META[spId];
+                    const active = multiSpeciesFilter.species.includes(spId);
+                    const chipBg = theme === 'dark' ? meta.darkColor : meta.color;
+                    return (
+                      <button
+                        key={spId}
+                        id={`filter-species-${spId}`}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          const exists = multiSpeciesFilter.species.includes(spId);
+                          const nextSpecies = exists
+                            ? multiSpeciesFilter.species.filter((s) => s !== spId)
+                            : [...multiSpeciesFilter.species, spId];
+                          onChangeMultiSpeciesFilter({
+                            ...multiSpeciesFilter,
+                            species: nextSpecies,
+                          });
+                        }}
+                        className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors"
+                        style={{
+                          borderColor: active ? chipBg : 'var(--border-subtle)',
+                          backgroundColor: active ? chipBg : 'var(--bg-elevated)',
+                          color: active ? getReadableTextOnHex(chipBg) : 'var(--text-secondary)',
+                        }}
+                      >
+                        <span>{meta.shortLabel}</span>
+                        {active && <Check className="h-3 w-3 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  id="filter-trophy-pike-only"
+                  type="button"
+                  aria-pressed={multiSpeciesFilter.trophyPikeOnly}
+                  onClick={() =>
+                    onChangeMultiSpeciesFilter({
+                      ...multiSpeciesFilter,
+                      trophyPikeOnly: !multiSpeciesFilter.trophyPikeOnly,
+                      species: multiSpeciesFilter.species.includes('pike')
+                        ? multiSpeciesFilter.species
+                        : [...multiSpeciesFilter.species, 'pike'],
+                    })
+                  }
+                  className="flex min-h-[36px] w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors"
+                  style={{
+                    borderColor: multiSpeciesFilter.trophyPikeOnly
+                      ? '#15803d'
+                      : 'var(--border-subtle)',
+                    backgroundColor: multiSpeciesFilter.trophyPikeOnly
+                      ? '#14532d'
+                      : 'var(--bg-elevated)',
+                    color: multiSpeciesFilter.trophyPikeOnly ? '#facc15' : 'var(--text-primary)',
+                  }}
+                >
+                  <span>★ Trophy Pike Waters Only (36&quot;–48&quot; Master Angler)</span>
+                  {multiSpeciesFilter.trophyPikeOnly && <Check className="h-3.5 w-3.5 shrink-0" />}
+                </button>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Map Overlays / Declutter Toggles */}
         {layerVisibility && onChangeLayerVisibility && (

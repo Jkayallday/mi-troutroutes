@@ -34,6 +34,7 @@ import type {
   GeoJsonFeatureCollection,
   LayerVisibilityState,
   MapMode,
+  MultiSpeciesHotspotProperties,
   PropertyParcelProperties,
   PublicLandProperties,
   StreamCrossingProperties,
@@ -60,6 +61,7 @@ export interface TroutMapProps {
   fishingShops?: GeoJsonFeatureCollection<FishingShopProperties>;
   dams?: GeoJsonFeatureCollection<DamPointProperties>;
   coldFeeders?: GeoJsonFeatureCollection<ColdwaterFeederProperties>;
+  multiSpeciesHotspots?: GeoJsonFeatureCollection<MultiSpeciesHotspotProperties>;
   gauges: UsgsGaugeReading[];
   waypoints: WaypointRecord[];
   selectedStreamId: string | null;
@@ -324,6 +326,7 @@ export const TroutMap: React.FC<TroutMapProps> = ({
   fishingShops,
   dams,
   coldFeeders,
+  multiSpeciesHotspots,
   gauges,
   waypoints,
   selectedStreamId,
@@ -1013,6 +1016,32 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         },
       });
 
+      // 5d. Trophy Pike & Multi-Species River Hotspots (opt-in Bonus Mode)
+      map.addSource('multispecies-hotspots', {
+        type: 'geojson',
+        data: EMPTY_FC,
+      });
+
+      map.addLayer({
+        id: 'multispecies-hotspots-symbols',
+        type: 'symbol',
+        source: 'multispecies-hotspots',
+        layout: {
+          visibility: vis.multiSpeciesHotspots ? 'visible' : 'none',
+          'icon-image': [
+            'case',
+            ['==', ['get', 'isTrophyPike'], true],
+            'sym-trophy-pike',
+            'sym-multispecies',
+          ],
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 6, 0.62, 10, 0.86, 14, 1.05],
+          'icon-allow-overlap': true,
+        },
+        paint: {
+          'icon-opacity': 1,
+        },
+      });
+
       // 6. USGS Gauges
       map.addSource('usgs-gauges', {
         type: 'geojson',
@@ -1253,8 +1282,11 @@ export const TroutMap: React.FC<TroutMapProps> = ({
 
       if (!mapLoadedRef.current || !map.getLayer('streams-hit')) return;
 
-      // Priority 1b: Fly/Bait Shops & WRD Dams / Tailwater symbols
+      // Priority 1b: Fly/Bait Shops, WRD Dams & Trophy Pike / Multi-Species Hotspots
       const shopDamLayers: string[] = [];
+      if (map.getLayer('multispecies-hotspots-symbols')) {
+        shopDamLayers.push('multispecies-hotspots-symbols');
+      }
       if (map.getLayer('fishing-shops-symbols')) shopDamLayers.push('fishing-shops-symbols');
       if (map.getLayer('wrd-dams-symbols')) shopDamLayers.push('wrd-dams-symbols');
       if (shopDamLayers.length > 0) {
@@ -1277,7 +1309,21 @@ export const TroutMap: React.FC<TroutMapProps> = ({
           const lng = Number(props.lng ?? clickLngLat[0]);
           const mapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
           let html = '';
-          if (hit.layer?.id === 'fishing-shops-symbols') {
+          if (hit.layer?.id === 'multispecies-hotspots-symbols') {
+            const isTrophy = props.isTrophyPike === true || props.isTrophyPike === 'true';
+            html = `<div style="font-size:12px;max-width:265px;line-height:1.35">
+              <div style="font-weight:800;color:${isTrophy ? '#15803d' : '#0f766e'}">${isTrophy ? '★ ' : ''}${esc(props.name)}</div>
+              <div style="font-size:11px;opacity:.8">${esc(props.river)} · ${esc(props.county)} Co. (${esc(props.region)})</div>
+              ${isTrophy ? `<div style="margin-top:4px;padding:3px 6px;border-radius:6px;background:#14532d;color:#fef08a;font-size:11px;font-weight:700">${esc(props.trophyRecordNote)}</div>` : `<div style="margin-top:4px;font-size:11px">${esc(props.trophyRecordNote)}</div>`}
+              <div style="margin-top:4px;font-size:11px"><strong>Spots:</strong> ${esc(props.bestLocations)}</div>
+              <div style="margin-top:3px;font-size:11px"><strong>Baits:</strong> ${esc(props.baits)}</div>
+              <div style="margin-top:3px;font-size:11px"><strong>Rigs:</strong> ${esc(props.rigs)}</div>
+              <div style="margin-top:6px;display:flex;justify-content:space-between;font-weight:700;font-size:11px">
+                <a href="${mapsUrl}" target="_blank" rel="noopener noreferrer" style="color:#0369a1">Directions</a>
+                <span style="opacity:.7">${esc(props.bestSeasons)}</span>
+              </div>
+            </div>`;
+          } else if (hit.layer?.id === 'fishing-shops-symbols') {
             html = `<div style="font-size:12px;max-width:230px;line-height:1.35">
               <div style="font-weight:800;color:#c2410c">${esc(props.name)}</div>
               <div style="font-size:11px;opacity:.8">${esc(props.city)} · ${esc(props.watershed)}</div>
@@ -1621,6 +1667,13 @@ export const TroutMap: React.FC<TroutMapProps> = ({
         layerVisibility.flyShops ? 'visible' : 'none',
       );
     }
+    if (map.getLayer('multispecies-hotspots-symbols')) {
+      map.setLayoutProperty(
+        'multispecies-hotspots-symbols',
+        'visibility',
+        layerVisibility.multiSpeciesHotspots ? 'visible' : 'none',
+      );
+    }
     if (map.getLayer('wrd-dams-symbols')) {
       map.setLayoutProperty(
         'wrd-dams-symbols',
@@ -1744,6 +1797,14 @@ export const TroutMap: React.FC<TroutMapProps> = ({
       (fishingShops ?? EMPTY_FC) as unknown as GeoJSON.GeoJSON,
     );
   }, [fishingShops, mapReady]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoadedRef.current) return;
+    (map.getSource('multispecies-hotspots') as maplibregl.GeoJSONSource | undefined)?.setData(
+      (multiSpeciesHotspots ?? EMPTY_FC) as unknown as GeoJSON.GeoJSON,
+    );
+  }, [multiSpeciesHotspots, mapReady]);
 
   useEffect(() => {
     const map = mapRef.current;

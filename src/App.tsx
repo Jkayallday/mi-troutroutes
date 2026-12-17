@@ -64,6 +64,10 @@ import {
   getMichiganFishingShopsGeoJson,
   loadColdFeedersAndDamsForViewport,
 } from './services/gis/coldwaterAndShopsService';
+import {
+  DEFAULT_MULTI_SPECIES_FILTER,
+  getMultiSpeciesHotspotsGeoJson,
+} from './config/michiganMultiSpecies';
 import type {
   BaseLayerId,
   BoatingAccessProperties,
@@ -75,6 +79,8 @@ import type {
   GeoJsonFeatureCollection,
   LayerVisibilityState,
   MapMode,
+  MultiSpeciesFilterState,
+  MultiSpeciesHotspotProperties,
   OfflineRegionRecord,
   PropertyParcelProperties,
   PublicLandProperties,
@@ -206,6 +212,13 @@ export function App(): React.ReactElement {
 
   const [filter, setFilter] = useState<StreamFilterState>(INITIAL_FILTER);
   const [filterOpen, setFilterOpen] = useState(false);
+  const [multiSpeciesFilter, setMultiSpeciesFilter] = useState<MultiSpeciesFilterState>(
+    () => ({ ...DEFAULT_MULTI_SPECIES_FILTER }),
+  );
+  const multiSpeciesHotspots = useMemo<GeoJsonFeatureCollection<MultiSpeciesHotspotProperties>>(
+    () => getMultiSpeciesHotspotsGeoJson(multiSpeciesFilter),
+    [multiSpeciesFilter],
+  );
 
   const [fieldToolsOpen, setFieldToolsOpen] = useState(false);
   const [fieldToolsTab, setFieldToolsTab] = useState<FieldToolsTab>('waypoints');
@@ -1047,6 +1060,7 @@ export function App(): React.ReactElement {
         fishingShops={fishingShops}
         dams={dams}
         coldFeeders={coldFeeders}
+        multiSpeciesHotspots={multiSpeciesHotspots}
         gauges={gauges}
         waypoints={waypoints}
         selectedStreamId={selectedStream?.properties.id ?? null}
@@ -1149,6 +1163,8 @@ export function App(): React.ReactElement {
         onFlyTo={handleFlyTo}
         layerVisibility={layerVisibility}
         onChangeLayerVisibility={setLayerVisibility}
+        multiSpeciesFilter={multiSpeciesFilter}
+        onChangeMultiSpeciesFilter={setMultiSpeciesFilter}
       />
 
       <StreamDetailDrawer
@@ -1161,6 +1177,7 @@ export function App(): React.ReactElement {
         boatingAccess={boatingAccess}
         crossings={crossings}
         troutTrails={troutTrails}
+        multiSpeciesFilter={multiSpeciesFilter}
         onClose={() => setSelectedStream(null)}
         onDropWaypoint={handleDropWaypointFromStream}
         onDownloadStreamOffline={handleDownloadStreamOffline}

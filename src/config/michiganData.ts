@@ -1055,6 +1055,7 @@ export const DEFAULT_LAYER_VISIBILITY: LayerVisibilityState = {
   waypoints: true,
   flyShops: true,
   coldFeedersAndDams: false,
+  multiSpeciesHotspots: false,
   zoomFade: true,
 };
 

@@ -20,6 +20,8 @@ export const MAP_SYMBOL_IDS = [
   'sym-wp-hatch',
   'sym-wp-fish',
   'sym-wp-hazard',
+  'sym-trophy-pike',
+  'sym-multispecies',
 ] as const;
 
 export type MapSymbolId = (typeof MAP_SYMBOL_IDS)[number];
@@ -465,6 +467,65 @@ function drawSymbolOnCanvas(ctx: CanvasRenderingContext2D, id: MapSymbolId): voi
       ctx.fillText('!', 32, 25);
       break;
     }
+
+    case 'sym-trophy-pike': {
+      // Gold-rimmed deep emerald badge with pike silhouette + trophy star
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(32, 32, 27, 0, Math.PI * 2);
+      ctx.fillStyle = '#14532d';
+      ctx.fill();
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = '#facc15';
+      ctx.stroke();
+      // Elongated pike body
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.ellipse(35, 36, 15, 6.5, -0.1, 0, Math.PI * 2);
+      ctx.fill();
+      // Forked tail
+      ctx.beginPath();
+      ctx.moveTo(21, 36);
+      ctx.lineTo(12, 29);
+      ctx.lineTo(15, 36);
+      ctx.lineTo(12, 43);
+      ctx.closePath();
+      ctx.fill();
+      // Gold trophy star above
+      ctx.fillStyle = '#facc15';
+      ctx.font = 'bold 18px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('★', 32, 18);
+      ctx.restore();
+      break;
+    }
+
+    case 'sym-multispecies': {
+      drawBadgeCircle(ctx, '#0f766e');
+      ctx.fillStyle = '#ffffff';
+      // Dual fish silhouette
+      ctx.beginPath();
+      ctx.ellipse(35, 25, 10, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(25, 25);
+      ctx.lineTo(19, 20);
+      ctx.lineTo(19, 30);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#fde68a';
+      ctx.beginPath();
+      ctx.ellipse(30, 40, 10, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(40, 40);
+      ctx.lineTo(46, 35);
+      ctx.lineTo(46, 45);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
   }
 }
 
@@ -770,5 +831,28 @@ export const MapSymbolSvg: React.FC<MapSymbolSvgProps> = ({
         </svg>
       );
     }
+
+    case 'sym-trophy-pike':
+      return (
+        <svg {...commonProps}>
+          <circle cx="32" cy="32" r="26" fill="#14532d" stroke="#facc15" strokeWidth="4.5" />
+          <ellipse cx="35" cy="36" rx="14" ry="6" fill="#ffffff" />
+          <polygon points="21,36 12,29 15,36 12,43" fill="#ffffff" />
+          <text x="32" y="22" textAnchor="middle" fill="#facc15" fontSize="16" fontWeight="bold">
+            ★
+          </text>
+        </svg>
+      );
+
+    case 'sym-multispecies':
+      return (
+        <svg {...commonProps}>
+          <circle cx="32" cy="32" r="26" fill="#0f766e" stroke="#ffffff" strokeWidth="4.5" />
+          <ellipse cx="35" cy="25" rx="10" ry="5" fill="#ffffff" />
+          <polygon points="25,25 19,20 19,30" fill="#ffffff" />
+          <ellipse cx="30" cy="40" rx="10" ry="5" fill="#fde68a" />
+          <polygon points="40,40 46,35 46,45" fill="#fde68a" />
+        </svg>
+      );
   }
 };

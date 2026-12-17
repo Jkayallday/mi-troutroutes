@@ -154,7 +154,36 @@ export interface LayerVisibilityState {
   waypoints: boolean;
   flyShops: boolean;
   coldFeedersAndDams: boolean;
+  multiSpeciesHotspots: boolean;
   zoomFade: boolean;
+}
+
+export type MultiSpeciesId = 'pike' | 'bass' | 'catfish' | 'perch' | 'crappie';
+
+export interface MultiSpeciesFilterState {
+  enabled: boolean;
+  species: MultiSpeciesId[];
+  trophyPikeOnly: boolean;
+}
+
+export interface MultiSpeciesHotspotProperties {
+  id: string;
+  name: string;
+  river: string;
+  county: string;
+  region: 'Upper Peninsula' | 'Northern Lower' | 'West / Central' | 'Southern Lower';
+  isTrophyPike: boolean;
+  trophyRecordNote: string;
+  species: MultiSpeciesId[];
+  speciesCsv: string;
+  bestLocations: string;
+  bestSeasons: string;
+  baits: string;
+  rigs: string;
+  accessTip: string;
+  sourceAttribution: string;
+  lat: number;
+  lng: number;
 }
 
 export interface DamPointProperties {

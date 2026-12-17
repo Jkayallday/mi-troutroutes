@@ -520,6 +520,15 @@ export const MapLayersSheet: React.FC<MapLayersSheetProps> = ({
               checked={layerVisibility.coldFeedersAndDams}
               onToggle={() => toggle('coldFeedersAndDams')}
             />
+            <ToggleRow
+              id="layer-toggle-multispecies"
+              label="Trophy Pike & Multi-Species"
+              subtitle="Bonus river hotspots for Pike, Bass, Catfish, Perch & Crappie"
+              badge="Bonus"
+              icon={<MapSymbolSvg symbol="sym-trophy-pike" size={18} />}
+              checked={layerVisibility.multiSpeciesHotspots}
+              onToggle={() => toggle('multiSpeciesHotspots')}
+            />
           </div>
         </section>
       </div>
