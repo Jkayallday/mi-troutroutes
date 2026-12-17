@@ -62,6 +62,7 @@ export interface TroutMapProps {
   dams?: GeoJsonFeatureCollection<DamPointProperties>;
   coldFeeders?: GeoJsonFeatureCollection<ColdwaterFeederProperties>;
   multiSpeciesHotspots?: GeoJsonFeatureCollection<MultiSpeciesHotspotProperties>;
+  tacklePreference?: import('../../types/trout').TacklePreference;
   gauges: UsgsGaugeReading[];
   waypoints: WaypointRecord[];
   selectedStreamId: string | null;
@@ -327,6 +328,7 @@ export const TroutMap: React.FC<TroutMapProps> = ({
   dams,
   coldFeeders,
   multiSpeciesHotspots,
+  tacklePreference = 'all',
   gauges,
   waypoints,
   selectedStreamId,
@@ -361,6 +363,8 @@ export const TroutMap: React.FC<TroutMapProps> = ({
   const mapModeRef = useRef(mapMode);
   const themeRef = useRef(theme);
   const layerVisibilityRef = useRef(layerVisibility);
+  const tacklePreferenceRef = useRef(tacklePreference);
+  tacklePreferenceRef.current = tacklePreference;
   const measureModeRef = useRef(measureMode);
   const dropWaypointModeRef = useRef(dropWaypointMode);
   const offlineSelectModeRef = useRef(offlineSelectMode);
@@ -1032,6 +1036,16 @@ export const TroutMap: React.FC<TroutMapProps> = ({
             'case',
             ['==', ['get', 'isTrophyPike'], true],
             'sym-trophy-pike',
+            ['==', ['get', 'primarySpecies'], 'pike'],
+            'sym-pike',
+            ['==', ['get', 'primarySpecies'], 'bass'],
+            'sym-bass',
+            ['==', ['get', 'primarySpecies'], 'catfish'],
+            'sym-catfish',
+            ['==', ['get', 'primarySpecies'], 'perch'],
+            'sym-perch',
+            ['==', ['get', 'primarySpecies'], 'crappie'],
+            'sym-crappie',
             'sym-multispecies',
           ],
           'icon-size': ['interpolate', ['linear'], ['zoom'], 6, 0.62, 10, 0.86, 14, 1.05],
@@ -1311,13 +1325,33 @@ export const TroutMap: React.FC<TroutMapProps> = ({
           let html = '';
           if (hit.layer?.id === 'multispecies-hotspots-symbols') {
             const isTrophy = props.isTrophyPike === true || props.isTrophyPike === 'true';
-            html = `<div style="font-size:12px;max-width:265px;line-height:1.35">
+            const wbCat = String(props.waterbodyCategory ?? 'major_river');
+            const wbBadge =
+              wbCat === 'hidden_creek'
+                ? 'Hidden Creek / Small Stream'
+                : wbCat === 'flooding_slough'
+                  ? 'Wildlife Flooding / Slough'
+                  : 'Major River / Impoundment';
+            const pref = tacklePreferenceRef.current;
+            const tackleHtml =
+              pref === 'live_bait'
+                ? `<div style="margin-top:3px;font-size:11px"><strong>Live Bait:</strong> ${esc(props.liveBait || props.baits)}</div>
+                   <div style="margin-top:3px;font-size:11px"><strong>Live Rig:</strong> ${esc(props.liveBaitRig || props.rigs)}</div>`
+                : pref === 'lures'
+                  ? `<div style="margin-top:3px;font-size:11px"><strong>Lures:</strong> ${esc(props.lures || props.baits)}</div>
+                     <div style="margin-top:3px;font-size:11px"><strong>Lure Rig:</strong> ${esc(props.lureRig || props.rigs)}</div>`
+                  : pref === 'fly'
+                    ? `<div style="margin-top:3px;font-size:11px"><strong>Fly Patterns:</strong> ${esc(props.flyTackle || props.baits)}</div>
+                       <div style="margin-top:3px;font-size:11px"><strong>Fly Rig:</strong> ${esc(props.flyRig || props.rigs)}</div>`
+                    : `<div style="margin-top:3px;font-size:11px"><strong>Live Bait:</strong> ${esc(props.liveBait || props.baits)}</div>
+                       <div style="margin-top:3px;font-size:11px"><strong>Lures:</strong> ${esc(props.lures || '')}</div>
+                       <div style="margin-top:3px;font-size:11px"><strong>Rigs:</strong> ${esc(props.liveBaitRig || props.rigs)}</div>`;
+            html = `<div style="font-size:12px;max-width:275px;line-height:1.35">
               <div style="font-weight:800;color:${isTrophy ? '#15803d' : '#0f766e'}">${isTrophy ? '★ ' : ''}${esc(props.name)}</div>
-              <div style="font-size:11px;opacity:.8">${esc(props.river)} · ${esc(props.county)} Co. (${esc(props.region)})</div>
+              <div style="font-size:10px;font-weight:700;color:#0369a1;margin-top:1px">${wbBadge} · ${esc(props.county)} Co. (${esc(props.region)})</div>
               ${isTrophy ? `<div style="margin-top:4px;padding:3px 6px;border-radius:6px;background:#14532d;color:#fef08a;font-size:11px;font-weight:700">${esc(props.trophyRecordNote)}</div>` : `<div style="margin-top:4px;font-size:11px">${esc(props.trophyRecordNote)}</div>`}
               <div style="margin-top:4px;font-size:11px"><strong>Spots:</strong> ${esc(props.bestLocations)}</div>
-              <div style="margin-top:3px;font-size:11px"><strong>Baits:</strong> ${esc(props.baits)}</div>
-              <div style="margin-top:3px;font-size:11px"><strong>Rigs:</strong> ${esc(props.rigs)}</div>
+              ${tackleHtml}
               <div style="margin-top:6px;display:flex;justify-content:space-between;font-weight:700;font-size:11px">
                 <a href="${mapsUrl}" target="_blank" rel="noopener noreferrer" style="color:#0369a1">Directions</a>
                 <span style="opacity:.7">${esc(props.bestSeasons)}</span>

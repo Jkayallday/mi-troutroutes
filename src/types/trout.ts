@@ -160,10 +160,16 @@ export interface LayerVisibilityState {
 
 export type MultiSpeciesId = 'pike' | 'bass' | 'catfish' | 'perch' | 'crappie';
 
+export type TacklePreference = 'all' | 'live_bait' | 'lures' | 'fly';
+
+export type WaterbodySizeFilter = 'all' | 'hidden_creeks' | 'major_rivers';
+
 export interface MultiSpeciesFilterState {
   enabled: boolean;
   species: MultiSpeciesId[];
   trophyPikeOnly: boolean;
+  tacklePreference: TacklePreference;
+  waterbodyFilter: WaterbodySizeFilter;
 }
 
 export interface MultiSpeciesHotspotProperties {
@@ -172,6 +178,8 @@ export interface MultiSpeciesHotspotProperties {
   river: string;
   county: string;
   region: 'Upper Peninsula' | 'Northern Lower' | 'West / Central' | 'Southern Lower';
+  waterbodyCategory: 'hidden_creek' | 'flooding_slough' | 'major_river';
+  primarySpecies: MultiSpeciesId;
   isTrophyPike: boolean;
   trophyRecordNote: string;
   species: MultiSpeciesId[];
@@ -180,6 +188,12 @@ export interface MultiSpeciesHotspotProperties {
   bestSeasons: string;
   baits: string;
   rigs: string;
+  liveBait: string;
+  lures: string;
+  flyTackle: string;
+  liveBaitRig: string;
+  lureRig: string;
+  flyRig: string;
   accessTip: string;
   sourceAttribution: string;
   lat: number;

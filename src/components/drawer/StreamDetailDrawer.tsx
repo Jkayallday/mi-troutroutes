@@ -31,6 +31,7 @@ import type {
   MultiSpeciesFilterState,
   StreamCrossingProperties,
   StreamFeatureProperties,
+  TacklePreference,
   ThemeMode,
   TroutTrailPointProperties,
   UsgsGaugeReading,
@@ -46,6 +47,7 @@ import {
   ALL_MULTI_SPECIES,
   getRiverMultiSpeciesGuide,
   MULTI_SPECIES_META,
+  TACKLE_PREFERENCE_OPTIONS,
 } from '../../config/michiganMultiSpecies';
 import { getReadableTextOnHex } from '../../utils/colorContrast';
 import { getSolunarSnapshot } from '../../utils/solunar';
@@ -151,9 +153,19 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
     () => Boolean(multiSpeciesFilter?.enabled),
   );
 
+  const [drawerTacklePref, setDrawerTacklePref] = useState<TacklePreference>(
+    multiSpeciesFilter?.tacklePreference ?? 'all',
+  );
+
   useEffect(() => {
     setShowMultiSpecies(Boolean(multiSpeciesFilter?.enabled));
   }, [multiSpeciesFilter?.enabled]);
+
+  useEffect(() => {
+    if (multiSpeciesFilter?.tacklePreference) {
+      setDrawerTacklePref(multiSpeciesFilter.tacklePreference);
+    }
+  }, [multiSpeciesFilter?.tacklePreference]);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.innerWidth < 640) {
@@ -1315,7 +1327,7 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
             multiSpeciesFilter?.enabled && multiSpeciesFilter.species.length > 0
               ? multiSpeciesFilter.species
               : ALL_MULTI_SPECIES;
-          const msGuide = getRiverMultiSpeciesGuide(p, selectedIds);
+          const msGuide = getRiverMultiSpeciesGuide(p, selectedIds, drawerTacklePref);
           return (
             <section
               id="drawer-multispecies-guide"
@@ -1342,7 +1354,7 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
                   <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                     {msGuide.isTrophyPikeWater
                       ? '★ Trophy Pike Water · Tap to view species, baits & rigs'
-                      : `${msGuide.speciesProfiles.length} bonus species on this river · Tap to expand`}
+                      : `${msGuide.speciesProfiles.length} bonus species on this water · Tap to expand`}
                   </p>
                 </div>
                 {showMultiSpecies ? (
@@ -1357,6 +1369,36 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
                   <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
                     {msGuide.riverContext}
                   </p>
+
+                  {/* Inline Tackle & Bait Toggle */}
+                  {!msGuide.isGearRestrictedTroutReach && (
+                    <div
+                      className="grid grid-cols-4 gap-1"
+                      role="group"
+                      aria-label="Stream Tackle and Bait Mode"
+                    >
+                      {TACKLE_PREFERENCE_OPTIONS.map((opt) => {
+                        const active = drawerTacklePref === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            id={`drawer-tackle-${opt.id}`}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setDrawerTacklePref(opt.id)}
+                            className="min-h-[28px] rounded-lg border px-1.5 py-1 text-[11px] font-bold transition-colors"
+                            style={{
+                              borderColor: active ? '#0f766e' : 'var(--border-subtle)',
+                              backgroundColor: active ? '#0f766e' : 'var(--bg-elevated)',
+                              color: active ? '#ffffff' : 'var(--text-secondary)',
+                            }}
+                          >
+                            {opt.shortLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {msGuide.isTrophyPikeWater && msGuide.trophyPikeNote && (
                     <div
@@ -1380,6 +1422,14 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
                       {msGuide.speciesProfiles.map((sp) => {
                         const meta = MULTI_SPECIES_META[sp.species];
                         const badgeBg = theme === 'dark' ? meta.darkColor : meta.color;
+                        const tackleLabel =
+                          msGuide.isGearRestrictedTroutReach || drawerTacklePref === 'fly'
+                            ? 'Fly Patterns'
+                            : drawerTacklePref === 'live_bait'
+                              ? 'Live Bait'
+                              : drawerTacklePref === 'lures'
+                                ? 'Lures & Spinners'
+                                : 'Baits, Lures & Flies';
                         return (
                           <div
                             key={sp.species}
@@ -1407,7 +1457,7 @@ export const StreamDetailDrawer: React.FC<StreamDetailDrawerProps> = ({
                               <strong>Best Places:</strong> {sp.bestLocations}
                             </div>
                             <div className="text-[11px]" style={{ color: 'var(--text-primary)' }}>
-                              <strong>Baits &amp; Lures:</strong> {sp.baitsAndLures}
+                              <strong>{tackleLabel}:</strong> {sp.baitsAndLures}
                             </div>
                             <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
                               <strong>Recommended Rig:</strong> {sp.recommendedRig}

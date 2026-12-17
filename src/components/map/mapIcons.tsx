@@ -21,6 +21,11 @@ export const MAP_SYMBOL_IDS = [
   'sym-wp-fish',
   'sym-wp-hazard',
   'sym-trophy-pike',
+  'sym-pike',
+  'sym-bass',
+  'sym-catfish',
+  'sym-perch',
+  'sym-crappie',
   'sym-multispecies',
 ] as const;
 
@@ -501,6 +506,107 @@ function drawSymbolOnCanvas(ctx: CanvasRenderingContext2D, id: MapSymbolId): voi
       break;
     }
 
+    case 'sym-pike': {
+      drawBadgeCircle(ctx, '#15803d');
+      ctx.fillStyle = '#ffffff';
+      // Elongated pike silhouette
+      ctx.beginPath();
+      ctx.ellipse(36, 32, 14, 5.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(22, 32);
+      ctx.lineTo(13, 25);
+      ctx.lineTo(16, 32);
+      ctx.lineTo(13, 39);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+
+    case 'sym-bass': {
+      drawBadgeCircle(ctx, '#0369a1');
+      ctx.fillStyle = '#ffffff';
+      // Broad-shouldered bass body
+      ctx.beginPath();
+      ctx.ellipse(35, 32, 13, 8.5, -0.08, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(23, 33);
+      ctx.lineTo(14, 26);
+      ctx.lineTo(14, 40);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+
+    case 'sym-catfish': {
+      drawBadgeCircle(ctx, '#92400e');
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#fde68a';
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      // Catfish body
+      ctx.beginPath();
+      ctx.ellipse(33, 32, 12, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(22, 32);
+      ctx.lineTo(14, 26);
+      ctx.lineTo(14, 38);
+      ctx.closePath();
+      ctx.fill();
+      // Barbels / whiskers
+      ctx.beginPath();
+      ctx.moveTo(44, 31);
+      ctx.lineTo(52, 26);
+      ctx.moveTo(44, 33);
+      ctx.lineTo(52, 38);
+      ctx.stroke();
+      break;
+    }
+
+    case 'sym-perch': {
+      drawBadgeCircle(ctx, '#b45309');
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.ellipse(35, 32, 12, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(23, 32);
+      ctx.lineTo(14, 25);
+      ctx.lineTo(14, 39);
+      ctx.closePath();
+      ctx.fill();
+      // Vertical perch bars
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(31, 25);
+      ctx.lineTo(31, 35);
+      ctx.moveTo(36, 25);
+      ctx.lineTo(36, 35);
+      ctx.moveTo(41, 26);
+      ctx.lineTo(41, 34);
+      ctx.stroke();
+      break;
+    }
+
+    case 'sym-crappie': {
+      drawBadgeCircle(ctx, '#0f766e');
+      ctx.fillStyle = '#ffffff';
+      // Deep-bodied slab crappie silhouette
+      ctx.beginPath();
+      ctx.ellipse(35, 32, 11.5, 10.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(24, 32);
+      ctx.lineTo(14, 25);
+      ctx.lineTo(14, 39);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+
     case 'sym-multispecies': {
       drawBadgeCircle(ctx, '#0f766e');
       ctx.fillStyle = '#ffffff';
@@ -841,6 +947,56 @@ export const MapSymbolSvg: React.FC<MapSymbolSvgProps> = ({
           <text x="32" y="22" textAnchor="middle" fill="#facc15" fontSize="16" fontWeight="bold">
             ★
           </text>
+        </svg>
+      );
+
+    case 'sym-pike':
+      return (
+        <svg {...commonProps}>
+          <circle cx="32" cy="32" r="26" fill="#15803d" stroke="#ffffff" strokeWidth="4.5" />
+          <ellipse cx="36" cy="32" rx="14" ry="5.5" fill="#ffffff" />
+          <polygon points="22,32 13,25 16,32 13,39" fill="#ffffff" />
+        </svg>
+      );
+
+    case 'sym-bass':
+      return (
+        <svg {...commonProps}>
+          <circle cx="32" cy="32" r="26" fill="#0369a1" stroke="#ffffff" strokeWidth="4.5" />
+          <ellipse cx="35" cy="32" rx="13" ry="8.5" fill="#ffffff" />
+          <polygon points="23,33 14,26 14,40" fill="#ffffff" />
+        </svg>
+      );
+
+    case 'sym-catfish':
+      return (
+        <svg {...commonProps}>
+          <circle cx="32" cy="32" r="26" fill="#92400e" stroke="#ffffff" strokeWidth="4.5" />
+          <ellipse cx="33" cy="32" rx="12" ry="7" fill="#ffffff" />
+          <polygon points="22,32 14,26 14,38" fill="#ffffff" />
+          <line x1="44" y1="31" x2="52" y2="26" stroke="#fde68a" strokeWidth="2.6" strokeLinecap="round" />
+          <line x1="44" y1="33" x2="52" y2="38" stroke="#fde68a" strokeWidth="2.6" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'sym-perch':
+      return (
+        <svg {...commonProps}>
+          <circle cx="32" cy="32" r="26" fill="#b45309" stroke="#ffffff" strokeWidth="4.5" />
+          <ellipse cx="35" cy="32" rx="12" ry="8" fill="#fef08a" />
+          <polygon points="23,32 14,25 14,39" fill="#fef08a" />
+          <line x1="31" y1="25" x2="31" y2="35" stroke="#78350f" strokeWidth="2.6" />
+          <line x1="36" y1="25" x2="36" y2="35" stroke="#78350f" strokeWidth="2.6" />
+          <line x1="41" y1="26" x2="41" y2="34" stroke="#78350f" strokeWidth="2.6" />
+        </svg>
+      );
+
+    case 'sym-crappie':
+      return (
+        <svg {...commonProps}>
+          <circle cx="32" cy="32" r="26" fill="#0f766e" stroke="#ffffff" strokeWidth="4.5" />
+          <ellipse cx="35" cy="32" rx="11.5" ry="10.5" fill="#ffffff" />
+          <polygon points="24,32 14,25 14,39" fill="#ffffff" />
         </svg>
       );
 

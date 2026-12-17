@@ -1061,6 +1061,7 @@ export function App(): React.ReactElement {
         dams={dams}
         coldFeeders={coldFeeders}
         multiSpeciesHotspots={multiSpeciesHotspots}
+        tacklePreference={multiSpeciesFilter.tacklePreference}
         gauges={gauges}
         waypoints={waypoints}
         selectedStreamId={selectedStream?.properties.id ?? null}
